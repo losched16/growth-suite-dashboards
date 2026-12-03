@@ -50,11 +50,11 @@ export async function setImportDecision(schoolId: string, importId: string, stat
 
 export interface AssignmentRow {
   id: string; votel_form_id: string; version: string; status: string; family_id: string | null; student_id: string | null;
-  academic_year: string; due_date: string | null; eligibility: { gradeLevels?: string[] }; name: string;
+  academic_year: string; due_date: string | null; required: boolean; eligibility: { gradeLevels?: string[] }; name: string;
 }
 export async function listAssignments(schoolId: string): Promise<AssignmentRow[]> {
   const { rows } = await query<AssignmentRow>(
-    `SELECT a.id, a.votel_form_id, a.version, a.status, a.family_id, a.student_id, a.academic_year, a.due_date::text, a.eligibility,
+    `SELECT a.id, a.votel_form_id, a.version, a.status, a.family_id, a.student_id, a.academic_year, a.due_date::text, a.required, a.eligibility,
             COALESCE(f.name, '(unregistered)') AS name
        FROM votel_form_assignments a LEFT JOIN votel_forms f ON f.school_id = a.school_id AND f.votel_form_id = a.votel_form_id
       WHERE a.school_id = $1 ORDER BY a.created_at DESC`, [schoolId]);
@@ -73,15 +73,36 @@ export async function createAssignment(schoolId: string, a: AssignmentInput): Pr
     const { rows } = await query(`SELECT 1 FROM students WHERE id=$1 AND family_id=$2`, [a.studentId, a.familyId]);
     if (rows.length === 0) return { ok: false, error: 'Student is not in that family.' };
   }
-  await query(`INSERT INTO votel_form_assignments (school_id, votel_form_id, version, family_id, student_id, academic_year, due_date, eligibility)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
-    [schoolId, a.votelFormId, a.version, a.familyId, a.studentId, a.academicYear, a.dueDate, JSON.stringify(a.eligibility)]);
+  await query(`INSERT INTO votel_form_assignments (school_id, votel_form_id, version, family_id, student_id, academic_year, due_date, required, eligibility)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+    [schoolId, a.votelFormId, a.version, a.familyId, a.studentId, a.academicYear, a.dueDate, a.required === true, JSON.stringify(a.eligibility)]);
   return { ok: true };
+}
+
+export interface FamilyOption { id: string; name: string }
+/** Pickers: scoped to the school; names only (no contact data). */
+export async function listFamilies(schoolId: string): Promise<FamilyOption[]> {
+  const { rows } = await query<FamilyOption>(`SELECT id, COALESCE(NULLIF(display_name,''), 'Family ' || left(id::text, 8)) AS name FROM families WHERE school_id=$1 ORDER BY name LIMIT 500`, [schoolId]);
+  return rows;
+}
+export interface StudentOption { id: string; name: string }
+export async function listFamilyStudents(schoolId: string, familyId: string): Promise<StudentOption[]> {
+  const { rows } = await query<StudentOption>(
+    `SELECT s.id, trim(coalesce(s.first_name,'') || ' ' || coalesce(s.last_name,'')) AS name FROM students s JOIN families f ON f.id = s.family_id
+      WHERE f.school_id=$1 AND s.family_id=$2 ORDER BY s.first_name`, [schoolId, familyId]);
+  return rows;
 }
 
 export async function setAssignmentStatus(schoolId: string, id: string, status: 'published' | 'unpublished' | 'closed'): Promise<boolean> {
   const r = await query(`UPDATE votel_form_assignments SET status=$3, updated_at=now() WHERE id=$2 AND school_id=$1`, [schoolId, id, status]);
   return (r.rowCount ?? 0) === 1;
+}
+
+/** Family display names for the completion table (school-scoped). */
+export async function familyNames(schoolId: string, ids: string[]): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const { rows } = await query<{ id: string; name: string }>(`SELECT id, COALESCE(NULLIF(display_name,''), 'Family ' || left(id::text, 8)) AS name FROM families WHERE school_id=$1 AND id = ANY($2::uuid[])`, [schoolId, ids]);
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
 }
 
 export async function eligibleFamilyIds(schoolId: string, a: Pick<AssignmentRow, 'family_id'>): Promise<string[]> {

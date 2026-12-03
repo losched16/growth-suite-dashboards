@@ -63,3 +63,27 @@ test('tracking rollup never counts an unconfirmed CRM sync as completed', () => 
   assert.equal(rollup(['f'], [{ familyId: 'f', studentId: 'a', syncStatus: 'synced' }, { familyId: 'f', studentId: 'b', syncStatus: 'failed_permanent' }]).completed, 0);
   for (const s of Object.values(STATUS_LABEL)) assert.ok(s.length > 0);
 });
+
+import { explainIssue, familyState } from '../admin.ts';
+test('explainIssue: plain-language reason + action for every unsupported class; payment forms are named as deferred', () => {
+  assert.match(explainIssue('type_unsupported', 'payment: billing is out of scope').title, /Payment fields are not supported/);
+  assert.match(explainIssue('type_unsupported', 'node type "rating" is not supported').action, /supported type/);
+  assert.match(explainIssue('node_behaviour_unsupported', 'x').title, /conditional logic/);
+  for (const c of ['node_property_unknown', 'full_name_mapping_ambiguous', 'contact_field_unsupported', 'contact_field_duplicate', 'mapping_on_signature', 'button_action_unsupported', 'select_no_options']) {
+    const e = explainIssue(c, 'm'); assert.ok(e.title.length > 5 && e.action.length > 5, c);
+  }
+  assert.equal(explainIssue('something_new', 'raw message').title, 'raw message', 'unknown codes still surface the raw message, never silence');
+});
+test('familyState: completion view states', () => {
+  assert.equal(familyState([]), 'pending');
+  assert.equal(familyState([{ syncStatus: 'synced' }]), 'completed');
+  assert.equal(familyState([{ syncStatus: 'pending' }]), 'syncing');
+  assert.equal(familyState([{ syncStatus: 'failed' }]), 'needs_attention');
+  assert.equal(familyState([{ syncStatus: 'synced' }, { syncStatus: 'conflict' }]), 'conflict');
+});
+test('parseAssignment: required flag', () => {
+  const g = (o: Record<string, string>) => (k: string) => o[k] ?? null;
+  const base = { votel_form_id: '3b45cea2-5cf7-4335-975e-266440f8995f', version: '1.1', academic_year: '2026-27' };
+  const r = parseAssignment(g({ ...base, required: 'on' })); assert.ok(r.ok && r.value.required === true);
+  const r2 = parseAssignment(g(base)); assert.ok(r2.ok && r2.value.required === false);
+});
