@@ -66,7 +66,7 @@ export default async function PrintAllSubmissions({ params, searchParams }: { pa
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 print:max-w-none print:p-0">
-      <style>{`@media print { .entry { break-after: page; page-break-after: always; } .entry:last-child { break-after: auto; } @page { margin: 12mm; } }`}</style>
+      <style>{`.backpage { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; } @media print { .backpage { position: static !important; left: auto !important; width: auto !important; height: auto !important; overflow: visible !important; } .entry { break-after: page; page-break-after: always; } .entry:last-child { break-after: auto; } @page { margin: 12mm; } }`}</style>
 
       <div className="print:hidden mb-5 space-y-3">
         <Link href={`/school/${locationId}/forms/${formId}/submissions`} className="text-xs text-slate-500 hover:text-slate-700 inline-flex items-center gap-1">
@@ -151,9 +151,9 @@ export default async function PrintAllSubmissions({ params, searchParams }: { pa
             ) : null}
           </section>
           {backPages.map((src, i) => (
-            <section key={i} className="entry hidden print:block">
+            <section key={i} className="entry backpage">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={src} alt="" style={{ display: 'block', maxHeight: '9.6in', maxWidth: '100%', margin: '0 auto' }} />
+              <img src={src} alt="" loading="eager" decoding="sync" style={{ display: 'block', maxHeight: '9.6in', maxWidth: '100%', margin: '0 auto' }} />
             </section>
           ))}
           </Fragment>

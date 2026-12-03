@@ -173,7 +173,12 @@ export default async function SubmissionDetail({
             emergency form) onto ONE letter page for the state inspector binder.
             Flows the fields into two columns as compact "Label: value" lines. */}
         <style dangerouslySetInnerHTML={{ __html: `
+          /* Back pages: kept off-screen (not display:none) so the browser downloads the
+             images while the page is open — a print started right after opening used to
+             catch a large image half-loaded and print only its top slice. */
+          .backpages { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
           @media print {
+            .backpages { position: static !important; left: auto !important; width: auto !important; height: auto !important; overflow: visible !important; }
             @page { size: letter portrait; margin: 0.35in; }
             html, body { background:#fff !important; color:#000 !important; }
             main { min-height: 0 !important; }
@@ -342,10 +347,10 @@ export default async function SubmissionDetail({
         {/* Pre-made pages the school wants behind every printed submission of this form
             (e.g. the state medication consent form). Print-only; each starts a new page. */}
         {Array.isArray(def.print_back_pages) && def.print_back_pages.length > 0 ? (
-          <div className="hidden print:block">
+          <div className="backpages" aria-hidden="true">
             {def.print_back_pages.map((src, i) => (
               // eslint-disable-next-line @next/next/no-img-element
-              <img key={i} src={src} alt="" style={{ display: 'block', breakBefore: 'page', pageBreakBefore: 'always', maxHeight: '9.6in', maxWidth: '100%', margin: '0 auto' }} />
+              <img key={i} src={src} alt="" loading="eager" decoding="sync" style={{ display: 'block', breakBefore: 'page', pageBreakBefore: 'always', maxHeight: '9.6in', maxWidth: '100%', margin: '0 auto' }} />
             ))}
           </div>
         ) : null}
