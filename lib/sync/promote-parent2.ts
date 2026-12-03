@@ -175,9 +175,12 @@ export async function promoteParent2sForSchool(
   // A family qualifies with an open/won card in a listed stage on any of
   // its parents' contacts, or a currently-enrolled student (returning
   // families often have no admissions card at all).
-  const { promote_parent2_stages: gateStages } = await loadSchoolSettings(schoolId);
+  const gateSettings = await loadSchoolSettings(schoolId);
+  // promote_parent2_enrolled_only: no pipeline stage qualifies a family — only a child
+  // whose enrollment is actually Enrolled (Pre-Enrolled does not count).
+  const gateStages = gateSettings.promote_parent2_enrolled_only ? [] : gateSettings.promote_parent2_stages;
   let stageQualified: Set<string> | null = null;
-  if (gateStages.length > 0) {
+  if (gateStages.length > 0 || gateSettings.promote_parent2_enrolled_only) {
     const { rows: q } = await query<{ id: string }>(
       `SELECT f.id FROM families f
         WHERE f.school_id = $1

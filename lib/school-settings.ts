@@ -26,6 +26,10 @@ export interface SchoolSettings {
   // (rescinded, declined, wait list). Empty = every family (original
   // behavior). Forward-only: already-promoted families are left as they are.
   promote_parent2_stages: string[];
+  // true = tag/promote parents ONLY once a child is Enrolled; pipeline stages
+  // (even Pending / Offer Accepted) and Pre-Enrolled children don't qualify.
+  // Overrides promote_parent2_stages. Default false.
+  promote_parent2_enrolled_only: boolean;
   // Label new prospects "Pre-Enrolled": a blank student status becomes
   // Pre-Enrolled while the child's card sits before the portal gate stage
   // (see lib/sync/pre-enroll-prospects.ts). Stage names to leave alone
@@ -143,6 +147,7 @@ export const SCHOOL_SETTINGS_DEFAULTS: SchoolSettings = {
   auto_student_ids: false,
   promote_parent2: false,
   promote_parent2_stages: [],
+  promote_parent2_enrolled_only: false,
   pre_enroll_prospects: false,
   pre_enroll_exclude_stages: [],
   roster_tag_filter: [],
@@ -177,6 +182,7 @@ export function normalizeSchoolSettings(raw: unknown): SchoolSettings {
     promote_parent2_stages: Array.isArray(r.promote_parent2_stages)
       ? r.promote_parent2_stages.map((t) => String(t ?? '').trim()).filter(Boolean)
       : [],
+    promote_parent2_enrolled_only: r.promote_parent2_enrolled_only === true,
     roster_tag_filter: Array.isArray(r.roster_tag_filter)
       ? r.roster_tag_filter.map((t) => String(t ?? '').trim()).filter(Boolean)
       : [],
