@@ -25,6 +25,7 @@ type Params = Promise<{ locationId: string; formId: string; submissionId: string
 type SearchParams = Promise<{ print?: string; msg?: string; err?: string }>;
 
 interface FormDef {
+  print_back_page?: string | null;
   id: string;
   slug: string;
   display_name: string;
@@ -110,7 +111,7 @@ export default async function SubmissionDetail({
   if (!school) notFound();
 
   const { rows: defRows } = await query<FormDef>(
-    `SELECT id, slug, display_name, description, field_schema
+    `SELECT id, slug, display_name, description, field_schema, print_back_page
        FROM portal_form_definitions
       WHERE id = $1 AND school_id = $2`,
     [formId, school.id],
@@ -335,6 +336,20 @@ export default async function SubmissionDetail({
         <footer className="mt-4 text-[11px] text-slate-400 print:text-slate-600 text-center">
           Generated from {school.name ?? 'Growth Suite'} parent portal — Submission ID {sub.id}
         </footer>
+
+        {/* School-supplied text (e.g. legal language) printed on its own page after
+            the submission — the back of the sheet when printed double-sided.
+            Hidden on screen; only appears when printing / saving as PDF. */}
+        {def.print_back_page && def.print_back_page.trim() ? (
+          <section
+            aria-label="Back page"
+            className="hidden print:block"
+            style={{ breakBefore: 'page', pageBreakBefore: 'always' }}
+          >
+            <p className="mb-3 text-[10px] uppercase tracking-wide text-slate-500">{school.name} · {def.display_name}</p>
+            <div className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-900">{def.print_back_page}</div>
+          </section>
+        ) : null}
       </div>
     </main>
   );

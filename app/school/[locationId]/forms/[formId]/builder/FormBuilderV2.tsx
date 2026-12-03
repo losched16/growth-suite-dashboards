@@ -147,6 +147,9 @@ export interface FormSettings {
   allow_multiple_submissions: boolean;
   // What one entry is called ("medication", "document"…): words the buttons.
   add_another_label: string | null;
+  // Text printed on its own page after each printed submission (e.g. legal language
+  // for the back of a medication form). null = nothing extra.
+  print_back_page: string | null;
   // CLIENT-ONLY (never sent): sticky "Who sees this form" radio. Without
   // it the mode was inferred from content, so removing the last selected
   // student/grade silently snapped the radio back to "Everyone" and the
@@ -412,6 +415,7 @@ export function FormBuilderV2({
             is_optional: settings.is_optional,
             allow_multiple_submissions: settings.allow_multiple_submissions,
             add_another_label: settings.add_another_label,
+            print_back_page: settings.print_back_page,
             per_student: settings.per_student,
             resubmission_allowed: settings.resubmission_allowed,
             is_active: settings.is_active,
@@ -1414,6 +1418,20 @@ function FormSettingsPanel({ settings, onPatch, programOptions, gradeOptions, ta
           </p>
         </div>
       ) : null}
+      <div>
+        <label className={lbl}>Back page when printed (optional)</label>
+        <textarea
+          value={settings.print_back_page ?? ''}
+          rows={6}
+          maxLength={30000}
+          onChange={(e) => onPatch({ print_back_page: e.target.value || null })}
+          placeholder="Paste text that should print on its own page after every printed submission (e.g. legal-requirement language)."
+          className={input}
+        />
+        <p className="mt-1 text-[11px] text-slate-400">
+          Prints as a separate page after each submission when you print it or save it as a PDF, so it lands on the back of a double-sided print. Not shown to parents. Leave blank for none.
+        </p>
+      </div>
       <label className={toggle}>Form is live<input type="checkbox" checked={settings.is_active} onChange={(e) => onPatch({ is_active: e.target.checked })} className={cb} /></label>
       <p className="-mt-2 text-[11px] text-slate-400">Going live is silent — parents aren’t told until you click “Send notification” in the top bar. Publish, test it yourself, then send.</p>
       <label className={toggle}>Optional form<input type="checkbox" checked={settings.is_optional} onChange={(e) => onPatch({ is_optional: e.target.checked })} className={cb} /></label>

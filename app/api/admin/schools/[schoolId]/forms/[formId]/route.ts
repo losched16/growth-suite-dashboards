@@ -95,6 +95,8 @@ interface Body {
     // button) and what one entry is called.
     allow_multiple_submissions?: unknown;
     add_another_label?: unknown;
+    // migration 118 — text printed on its own page after each printed submission.
+    print_back_page?: unknown;
     // per-student form visibility rule (portal_form_definitions.applies_to).
     // null / {} → form shows for every student (historical behavior).
     applies_to?: unknown;
@@ -357,6 +359,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Params }
     if (body.meta.add_another_label !== undefined) {
       const v = asStr(body.meta.add_another_label, null);
       set('add_another_label', v && v.trim() ? v.trim().slice(0, 60) : null);
+    }
+    if (body.meta.print_back_page !== undefined) {
+      const v = asStr(body.meta.print_back_page, null);
+      set('print_back_page', v && v.trim() ? v.trim().slice(0, 30000) : null);
     }
     if (body.meta.submit_tags !== undefined) {
       const arr = Array.isArray(body.meta.submit_tags) ? body.meta.submit_tags : [];
