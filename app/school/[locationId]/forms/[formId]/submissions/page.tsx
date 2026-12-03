@@ -7,7 +7,7 @@
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, ChevronDown, Mail, Phone, Inbox, Users, FlaskConical, Trash2, Paperclip, Download, FileText, PencilLine } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Mail, Phone, Inbox, Users, FlaskConical, Trash2, Paperclip, Download, FileText, PencilLine, Printer } from 'lucide-react';
 import { query } from '@/lib/db';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
 import { deriveEmbedToken } from '@/lib/auth/embed';
@@ -621,9 +621,10 @@ function SubmissionRow({
   const submittedDate = new Date(s.submitted_at);
   return (
     <li className="hover:bg-slate-50">
+      <div className="flex items-center">
       <Link
         href={`/school/${locationId}/forms/${formId}/submissions?open=${isOpen ? '' : s.id}`}
-        className="px-4 py-2.5 flex items-center gap-3 text-sm"
+        className="px-4 py-2.5 flex min-w-0 flex-1 items-center gap-3 text-sm"
       >
         <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${isOpen ? 'rotate-0' : '-rotate-90'}`} />
         <div className="min-w-0 flex-1">
@@ -662,6 +663,16 @@ function SubmissionRow({
           </div>
         </div>
       </Link>
+      <a
+        href={`/school/${locationId}/forms/${formId}/submissions/${s.id}?print=1&chrome=none&embed_token=${encodeURIComponent(deriveEmbedToken(locationId))}`}
+        target="_blank"
+        rel="noopener"
+        className="mr-3 inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        title="Open this submission ready to print (or save as PDF)"
+      >
+        <Printer className="h-3.5 w-3.5" /> Print
+      </a>
+      </div>
       {isOpen ? (
         <div className="px-12 py-4 bg-slate-50 border-t border-slate-200 space-y-4">
           {/* Amendment banner: what the parent changed + re-signed, shown
