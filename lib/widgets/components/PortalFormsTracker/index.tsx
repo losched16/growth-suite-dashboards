@@ -27,6 +27,14 @@ const STATUS_FILTERS = [
   { key: 'not_started', label: 'Not Started' },
 ] as const;
 
+// When ONE form is chosen the same three buckets describe that form only.
+const STATUS_LABELS_FOR_FORM: Record<string, string> = {
+  all: 'All families',
+  complete: 'Submitted',
+  in_progress: 'Partly submitted',
+  not_started: 'Not submitted',
+};
+
 const SORTS = [
   { key: 'name', label: 'Name' },
   { key: 'pct_desc', label: '% complete (high→low)' },
@@ -115,10 +123,12 @@ function FilterBar({
   current,
   forms,
   grades,
+  formSelected = false,
 }: {
   current: WidgetSearchParams;
   forms: FormDef[];
   grades: string[];
+  formSelected?: boolean;
 }) {
   return (
     <AutoSubmitForm className="grid grid-cols-1 md:grid-cols-12 gap-2">
@@ -135,7 +145,7 @@ function FilterBar({
         className="md:col-span-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
       >
         {STATUS_FILTERS.map((s) => (
-          <option key={s.key} value={s.key}>{s.label}</option>
+          <option key={s.key} value={s.key}>{formSelected ? STATUS_LABELS_FOR_FORM[s.key] : s.label}</option>
         ))}
       </select>
       <select
@@ -242,7 +252,35 @@ function Component({
   const shownForms = formFilter === 'all'
     ? data.forms
     : data.forms.filter((f) => f.id === formFilter);
-  const visible = applyFiltersSort(data.rows, sp);
+  // One form chosen → "status" and "%" mean THAT form only (before, they always meant the
+  // family's total across every form, so filtering by "Fully Complete" with a form picked
+  // answered the wrong question). Families the form doesn't apply to drop out.
+  const selectedForm = formFilter === 'all' ? null : (data.forms.find((f) => f.id === formFilter) ?? null);
+  const scopedRows: FamilyRow[] = selectedForm
+    ? data.rows.flatMap((r) => {
+        const cells = (r.cells[selectedForm.id] ?? []).filter((c) => c.applies);
+        if (cells.length === 0) return [];
+        const done = cells.filter((c) => c.complete).length;
+        return [{
+          ...r,
+          applicable_count: cells.length,
+          complete_count: done,
+          pct: Math.round((done / cells.length) * 100),
+          status: done === 0 ? 'not_started' : done === cells.length ? 'complete' : 'in_progress',
+        } as FamilyRow];
+      })
+    : data.rows;
+  const formStats = selectedForm
+    ? {
+        tracked: scopedRows.reduce((a, r) => a + r.applicable_count, 0),
+        submitted: scopedRows.reduce((a, r) => a + r.complete_count, 0),
+        families: scopedRows.length,
+        familiesDone: scopedRows.filter((r) => r.status === 'complete').length,
+        familiesPartly: scopedRows.filter((r) => r.status === 'in_progress').length,
+        familiesNot: scopedRows.filter((r) => r.status === 'not_started').length,
+      }
+    : null;
+  const visible = applyFiltersSort(scopedRows, sp);
 
   const familyHref = (familyId: string) =>
     config.drilldown === 'family-hub'
@@ -296,7 +334,15 @@ function Component({
       {/* Stat cards — primary unit is STUDENTS (a family with 2 kids
           counts as 2 here). Family-level counts surface as sub-labels
           for context. */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {formStats ? (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <StatCard value={formStats.tracked} label="Form applies to" color="text-emerald-700" sublabel={`${formStats.families} families`} />
+          <StatCard value={formStats.submitted} label="Submitted" color="text-emerald-600" sublabel={`${formStats.familiesDone} families fully done`} />
+          <StatCard value={formStats.familiesPartly} label="Partly submitted" color="text-amber-600" sublabel="families with some children done" />
+          <StatCard value={formStats.tracked - formStats.submitted} label="Not submitted" color="text-rose-600" sublabel={`${formStats.familiesNot} families`} />
+        </div>
+      ) : null}
+      <div className={formStats ? 'hidden' : 'grid grid-cols-2 sm:grid-cols-4 gap-3'}>
         <StatCard
           value={data.stats.total_students}
           label="Students Tracked"
@@ -326,7 +372,7 @@ function Component({
       </div>
 
       {/* Filter bar + export */}
-      <FilterBar current={sp} forms={data.forms} grades={data.grade_levels} />
+      <FilterBar current={sp} forms={data.forms} grades={data.grade_levels} formSelected={!!selectedForm} />
       <div className="flex flex-wrap items-center gap-2 -mt-2">
         <a
           href={exportHref(school.locationId, sp, 'missing')}
@@ -390,7 +436,7 @@ function Component({
         <div className="flex flex-wrap items-center gap-1 text-[11px] text-gray-600">
           {sp.status && sp.status !== 'all' ? (
             <span className="rounded-full bg-gray-100 px-2 py-0.5">
-              Status: {STATUS_FILTERS.find((s) => s.key === sp.status)?.label}
+              Status: {selectedForm ? STATUS_LABELS_FOR_FORM[sp.status as string] : STATUS_FILTERS.find((s) => s.key === sp.status)?.label}
             </span>
           ) : null}
           {sp.form && sp.form !== 'all' ? (
@@ -406,7 +452,7 @@ function Component({
           ) : null}
           <a href={clearHref(sp)} className="text-emerald-700 underline hover:text-emerald-800">clear all</a>
           <span className="ml-auto tabular-nums text-gray-500">
-            {visible.length} of {data.rows.length} families
+            {visible.length} of {scopedRows.length} families
           </span>
         </div>
       ) : null}
