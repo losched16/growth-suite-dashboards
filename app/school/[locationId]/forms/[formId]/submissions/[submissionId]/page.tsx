@@ -311,6 +311,7 @@ export default async function SubmissionDetail({
               .map((block, i) => (
               <BlockView
                 fileToken={fileToken}
+                printBack={Boolean(def.print_back_page && def.print_back_page.trim())}
                 key={i}
                 block={block}
                 responses={sub.responses}
@@ -327,7 +328,7 @@ export default async function SubmissionDetail({
             <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wide mb-3">Other attachments</h2>
             <ul className="space-y-1.5">
               {files.filter((f) => !blocks.some((b) => b.key === f.field_key)).map((f) => (
-                <li key={f.id}><FileLink file={f} token={fileToken} /></li>
+                <li key={f.id}><FileLink file={f} token={fileToken} printBack={Boolean(def.print_back_page && def.print_back_page.trim())} /></li>
               ))}
             </ul>
           </section>
@@ -337,19 +338,6 @@ export default async function SubmissionDetail({
           Generated from {school.name ?? 'Growth Suite'} parent portal — Submission ID {sub.id}
         </footer>
 
-        {/* School-supplied text (e.g. legal language) printed on its own page after
-            the submission — the back of the sheet when printed double-sided.
-            Hidden on screen; only appears when printing / saving as PDF. */}
-        {def.print_back_page && def.print_back_page.trim() ? (
-          <section
-            aria-label="Back page"
-            className="hidden print:block"
-            style={{ breakBefore: 'page', pageBreakBefore: 'always' }}
-          >
-            <p className="mb-3 text-[10px] uppercase tracking-wide text-slate-500">{school.name} · {def.display_name}</p>
-            <div className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-900">{def.print_back_page}</div>
-          </section>
-        ) : null}
       </div>
     </main>
   );
@@ -400,8 +388,10 @@ function Field({ label, value, mono }: { label: string; value: string; mono?: bo
 // Download link for a parent-attached file. Streams through the existing
 // school-scoped route (it serves any portal_form_submission_files row for
 // the session's school, despite the staff-requests path segment).
-function FileLink({ file, token }: { file: SubmissionFile; token: string }) {
+function FileLink({ file, token, printBack }: { file: SubmissionFile; token: string; printBack?: boolean }) {
+  const mergeable = printBack && /^(application\/pdf|image\/(jpe?g|png))$/i.test(file.mime_type || '');
   return (
+    <span className="inline-flex flex-wrap items-center gap-x-3">
     <a
       href={`/api/school/staff-requests/files/${file.id}?embed_token=${encodeURIComponent(token)}`}
       target="_blank"
@@ -412,13 +402,26 @@ function FileLink({ file, token }: { file: SubmissionFile; token: string }) {
       {file.original_filename}
       <span className="text-[11px] text-slate-500 no-underline">({fmtSize(file.size_bytes)})</span>
     </a>
+    {mergeable ? (
+      <a
+        href={`/api/school/forms/files/${file.id}/print?embed_token=${encodeURIComponent(token)}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 print:hidden"
+        title="Opens a PDF of this upload with the school's legal language on the page after it"
+      >
+        <Printer className="h-3 w-3" /> Print with back page
+      </a>
+    ) : null}
+    </span>
   );
 }
 
 function BlockView({
-  block, responses, files, fileToken,
+  block, responses, files, fileToken, printBack,
 }: {
   fileToken: string;
+  printBack?: boolean;
   block: FormDef['field_schema'][number];
   responses: Record<string, unknown>;
   files: SubmissionFile[];
@@ -453,7 +456,7 @@ function BlockView({
             <em className="text-slate-400">no file uploaded</em>
           ) : (
             <ul className="space-y-1">
-              {files.map((f) => <li key={f.id}><FileLink file={f} token={fileToken} /></li>)}
+              {files.map((f) => <li key={f.id}><FileLink file={f} token={fileToken} printBack={printBack} /></li>)}
             </ul>
           )}
         </dd>

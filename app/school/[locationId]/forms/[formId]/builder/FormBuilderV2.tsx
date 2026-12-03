@@ -1419,17 +1419,17 @@ function FormSettingsPanel({ settings, onPatch, programOptions, gradeOptions, ta
         </div>
       ) : null}
       <div>
-        <label className={lbl}>Back page when printed (optional)</label>
+        <label className={lbl}>Legal back page for uploaded files (optional)</label>
         <textarea
           value={settings.print_back_page ?? ''}
           rows={6}
           maxLength={30000}
           onChange={(e) => onPatch({ print_back_page: e.target.value || null })}
-          placeholder="Paste text that should print on its own page after every printed submission (e.g. legal-requirement language)."
+          placeholder="Paste the legal-requirement language that should print after any file a parent uploads on this form."
           className={input}
         />
         <p className="mt-1 text-[11px] text-slate-400">
-          Prints as a separate page after each submission when you print it or save it as a PDF, so it lands on the back of a double-sided print. Not shown to parents. Leave blank for none.
+          When staff open a submission, each uploaded PDF or photo gets a “Print with back page” button. It opens the upload with this text on the page after it, so a one-page upload prints with the language on the back of a double-sided sheet. Parents never see it. Leave blank for none.
         </p>
       </div>
       <label className={toggle}>Form is live<input type="checkbox" checked={settings.is_active} onChange={(e) => onPatch({ is_active: e.target.checked })} className={cb} /></label>

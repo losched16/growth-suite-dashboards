@@ -7,7 +7,6 @@
 // submitted. Answers come from lib/forms/student-report (latest submission,
 // amendments applied, earlier-form imports included).
 
-import { Fragment } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
@@ -57,12 +56,6 @@ export default async function PrintAllSubmissions({ params, searchParams }: { pa
     : { rows: [] as Array<{ id: string; sig: unknown; signed: string | null }> };
   const sigs = new Map(sigRows.map((s) => [s.id, s]));
   const cols = report.columns.filter((c) => c.formId === form.id);
-  // Optional school-supplied page printed after every submission (see the form's settings).
-  const { rows: backRows } = await query<{ print_back_page: string | null }>(
-    `SELECT print_back_page FROM portal_form_definitions WHERE id = $1 AND school_id = $2`,
-    [formId, school.id],
-  ).catch(() => ({ rows: [] as Array<{ print_back_page: string | null }> }));
-  const backPage = backRows[0]?.print_back_page?.trim() || null;
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 print:max-w-none print:p-0">
@@ -120,8 +113,7 @@ export default async function PrintAllSubmissions({ params, searchParams }: { pa
         const sig = sigs.get(sid);
         const answered = cols.filter((c) => (r.values[c.id] ?? '') !== '');
         return (
-          <Fragment key={sid}>
-          <section className="entry mb-8 rounded-lg border border-slate-200 bg-white p-5 print:border-0 print:p-0">
+          <section key={sid} className="entry mb-8 rounded-lg border border-slate-200 bg-white p-5 print:border-0 print:p-0">
             <header className="border-b border-slate-200 pb-2">
               <p className="text-[10px] uppercase tracking-wide text-slate-500">{school.name} · {form.name}</p>
               <h2 className="text-lg font-semibold text-slate-900">
@@ -150,13 +142,6 @@ export default async function PrintAllSubmissions({ params, searchParams }: { pa
               </p>
             ) : null}
           </section>
-          {backPage ? (
-            <section aria-label="Back page" className="entry hidden print:block">
-              <p className="mb-3 text-[10px] uppercase tracking-wide text-slate-500">{school.name} · {form.name}</p>
-              <div className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-900">{backPage}</div>
-            </section>
-          ) : null}
-          </Fragment>
         );
       })}
 
