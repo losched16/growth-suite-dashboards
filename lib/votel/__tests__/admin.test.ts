@@ -40,6 +40,7 @@ test('assignment parsing and eligibility rules', () => {
   assert.equal(mk(base).ok, true);
   assert.equal(mk({ ...base, academic_year: '26' }).ok, false);
   assert.equal(mk({ ...base, due_date: '2026-13-45' }).ok, false);
+  assert.equal(mk({ ...base, due_date: '2026-02-30' }).ok, false, 'impossible calendar date');
   assert.equal(mk({ ...base, student_id: F }).ok, false, 'student needs a family');
   assert.equal(mk({ ...base, family_id: F, grade_levels: 'K' }).ok, false, 'grades are school-wide only');
   const r = mk({ ...base, grade_levels: 'K, 1st ,' });

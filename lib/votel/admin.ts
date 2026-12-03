@@ -1,7 +1,7 @@
 // Pure logic behind the staging-only "Votel Forms" admin screen. No I/O.
 // (Dashboards-only; the shared modules next to it are generated copies.)
 
-import { classifyContactField, type CompatReport } from './form-adapter.ts';
+import { classifyContactField, isRealDate, type CompatReport } from './form-adapter.ts';
 import type { SyncStatus } from './types.ts';
 
 /** Staging-only: never on in production, even if the flag is set by mistake. */
@@ -53,7 +53,7 @@ export function parseAssignment(get: (k: string) => string | null): { ok: true; 
   if (!UUID.test(votelFormId)) errors.push('form is required');
   if (!version) errors.push('version is required');
   if (!/^\d{4}-\d{2}(\d{2})?$/.test(academicYear)) errors.push('academic year must look like 2026-27');
-  if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(dueDate)))) errors.push('due date must be YYYY-MM-DD');
+  if (dueDate && !isRealDate(dueDate)) errors.push('due date must be YYYY-MM-DD');
   if (familyId && !UUID.test(familyId)) errors.push('family is invalid');
   if (studentId && !UUID.test(studentId)) errors.push('student is invalid');
   if (studentId && !familyId) errors.push('a student assignment must name the family');
