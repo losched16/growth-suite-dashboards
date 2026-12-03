@@ -58,8 +58,8 @@ T('version drift: an edited form with the same version number becomes a NEW pend
   assert.equal((await aq.listImports(S1)).length, 2);
   await q.query(`DELETE FROM votel_form_imports WHERE id=$1`, [r.importId]);
 });
-T('an incompatible form (file_upload) registers but its report is not ok', async () => {
-  const bad = form(2.0, [{ id: 'n_up', type: 'file_upload', label: 'Upload' }]);
+T('an incompatible form (payment) registers but its report is not ok', async () => {
+  const bad = form(2.0, [{ id: 'n_pay', type: 'payment', label: 'Pay' }]);
   bad.id = '4b45cea2-5cf7-4335-975e-266440f8995f';
   const r = await aq.registerAndImport(S1, bad as never); assert.equal(r.ok, false);
   const rows = await aq.listImports(S1); const imp = rows.find((x) => x.votel_form_id === bad.id)!;
@@ -117,4 +117,15 @@ T('tracking + retry: statuses roll up per school; retry only requeues failed/unv
   assert.equal(await aq.queueRetry(S1, failed), true); assert.equal(await aq.queueRetry(S1, unver), true);
   assert.deepEqual((await sql(`SELECT sync_status s FROM votel_submissions WHERE id=ANY($1) ORDER BY 1`, [[failed, unver]])).map((r) => r.s), ['pending', 'pending']);
   assert.equal((await sql(`SELECT sync_status s FROM votel_submissions WHERE id=$1`, [other]))[0].s, 'failed');
+});
+T('submission files: school sees metadata for its own submissions only (never the bytes, never another school\'s)', async () => {
+  const [asg] = await sql(`SELECT id FROM votel_form_assignments WHERE school_id=$1 LIMIT 1`, [S1]);
+  const sub = async (school: string, fam: string, parent: string) => (await q.query(`INSERT INTO votel_submissions (school_id,family_id,parent_id,assignment_id,votel_form_id,form_version,idempotency_key,answers) VALUES ($1,$2,$3,$4,$5,'1.1',$6,'{}') RETURNING id`, [school, fam, parent, asg.id, FORM, crypto.randomBytes(8).toString('hex')])).rows[0].id as string;
+  const s1 = await sub(S1, FA, PA), s2 = await sub(S2, FC, PC);
+  const ins = (id: string, school: string, name: string) => q.query(`INSERT INTO votel_submission_files (submission_id,school_id,field_key,original_filename,mime_type,size_bytes,sha256,contents) VALUES ($1,$2,'n_up',$3,'application/pdf',4,'abc',$4)`, [id, school, name, Buffer.from('%PDF')]);
+  await ins(s1, S1, 'one.pdf'); await ins(s2, S2, 'two.pdf');
+  const mine = await aq.listSubmissionFiles(S1, s1);
+  assert.deepEqual(mine.map((f) => f.originalFilename), ['one.pdf']); assert.ok(!('contents' in mine[0]));
+  assert.deepEqual(await aq.listSubmissionFiles(S1, s2), [], 'other school\'s submission is invisible');
+  assert.deepEqual(await aq.listSubmissionFiles(S2, s1), []);
 });

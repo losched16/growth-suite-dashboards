@@ -103,3 +103,11 @@ export async function queueRetry(schoolId: string, submissionId: string): Promis
                           WHERE id=$2 AND school_id=$1 AND sync_status IN ('failed','unverified')`, [schoolId, submissionId]);
   return (r.rowCount ?? 0) === 1;
 }
+
+export interface FileMeta { id: string; fieldKey: string; originalFilename: string; mimeType: string; sizeBytes: number; sha256: string; uploadedAt: string }
+/** Metadata only (never the bytes). Scoped by school. Downloads go through a guarded route, not this query. */
+export async function listSubmissionFiles(schoolId: string, submissionId: string): Promise<FileMeta[]> {
+  const { rows } = await query<{ id: string; field_key: string; original_filename: string; mime_type: string; size_bytes: number; sha256: string; uploaded_at: string }>(
+    `SELECT id, field_key, original_filename, mime_type, size_bytes, sha256, uploaded_at::text FROM votel_submission_files WHERE school_id = $1 AND submission_id = $2 ORDER BY uploaded_at, id`, [schoolId, submissionId]);
+  return rows.map((r) => ({ id: r.id, fieldKey: r.field_key, originalFilename: r.original_filename, mimeType: r.mime_type, sizeBytes: r.size_bytes, sha256: r.sha256, uploadedAt: r.uploaded_at }));
+}
