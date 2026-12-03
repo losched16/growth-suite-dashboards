@@ -13,6 +13,7 @@
 // in sync_attention and emailed; they clear themselves once the source data
 // is fixed and the next run succeeds.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { withTransaction, query } from '@/lib/db';
 import { loadGhlClient } from '@/lib/ghl/client';
 import type { GhlContact } from '@/lib/ghl/contacts';
@@ -65,6 +66,7 @@ export async function syncEnrolledFamilies(
   schoolId: string,
   opts: { dryRun?: boolean; force?: boolean } = {},
 ): Promise<EnrolledSyncResult> {
+  await assertNotVotelSchool(schoolId, 'enrolled-family sync');
   const dryRun = opts.dryRun === true;
   const empty = (reason: string): EnrolledSyncResult => ({
     ran: false, reason, dry_run: dryRun, enrolled_cards: 0, families_created: 0, students_added: 0,

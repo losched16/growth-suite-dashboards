@@ -21,6 +21,7 @@
 // deliberate step (Start an Enrollment / the tuition plan). This only gives
 // the family a portal so the office can email them the login link.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { withTransaction, query } from '@/lib/db';
 import { loadGhlClient, type GhlClient } from '@/lib/ghl/client';
 import { getContact } from '@/lib/ghl/contacts';
@@ -64,6 +65,7 @@ export async function createFamilyFromContact(
   contactId: string,
   ctx?: SyncCtx,
 ): Promise<CreateResult> {
+  await assertNotVotelSchool(schoolId, 'family creation');
   if (!contactId) return { created: false, reason: 'no_contact_id' };
 
   // Idempotency: a parent already linked to this GHL contact means the
@@ -129,6 +131,7 @@ export interface EnrollSweepResult {
 export async function createMissingEnrolledFamilies(
   schoolId: string,
 ): Promise<EnrollSweepResult> {
+  await assertNotVotelSchool(schoolId, 'enrolled-family sweep');
   const settings = await loadSchoolSettings(schoolId);
   if (settings.auto_create_enrolled_families) {
     const r = await syncEnrolledFamilies(schoolId);

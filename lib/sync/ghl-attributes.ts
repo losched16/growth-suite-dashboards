@@ -12,6 +12,7 @@
 // Runs for every school from the 6-hour cron regardless of sync_mode
 // (except 'off'), since the attribute layer is read-model only.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { query, withTransaction } from '@/lib/db';
 import { loadGhlClient, type GhlClient } from '@/lib/ghl/client';
 import { searchContacts, type GhlContact } from '@/lib/ghl/contacts';
@@ -48,6 +49,7 @@ function inferType(def: CfDef, values: Set<string>): string {
 }
 
 export async function syncGhlAttributes(schoolId: string): Promise<AttributeSyncResult> {
+  await assertNotVotelSchool(schoolId, 'attribute sync');
   const client: GhlClient = await loadGhlClient(schoolId);
 
   // 1. Custom-field definitions: id → { key, label, dataType }

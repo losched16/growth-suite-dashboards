@@ -11,6 +11,7 @@
 // write GHL BEFORE the DB so we never leave a DB-only id that the next snapshot
 // rebuild would wipe (regenerating a different number).
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { query } from '@/lib/db';
 import { loadGhlClient, type GhlClient } from '@/lib/ghl/client';
 
@@ -36,6 +37,7 @@ function candidateKeys(slot: number): string[] {
 }
 
 export async function backfillStudentIds(schoolId: string): Promise<StudentIdBackfillResult> {
+  await assertNotVotelSchool(schoolId, 'student-id backfill');
   const settings = await loadSchoolSettings(schoolId);
   if (!settings.auto_student_ids) return { ran: false, assigned: 0, ghl_written: 0, errors: [] };
 

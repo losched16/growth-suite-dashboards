@@ -10,6 +10,7 @@
 // `x-enroll-key` header (GHL_ENROLL_TOKEN, falling back to GHL_WEBHOOK_SECRET).
 // Always 200 (except bad token) so a workflow can't retry-storm.
 
+import { isVotelSchool } from '@/lib/votel/school-guard';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import crypto from 'node:crypto';
@@ -72,6 +73,7 @@ export async function POST(request: NextRequest) {
   );
   const school = rows[0];
   if (!school) return NextResponse.json({ ok: true, skipped: 'unknown location' });
+  if (await isVotelSchool(school.id)) return NextResponse.json({ ok: true, skipped: 'votel school' });
   if ((school.sync_mode ?? 'snapshot') !== 'attributes_only' || !school.active) {
     return NextResponse.json({ ok: true, skipped: `sync_mode=${school.sync_mode} billing_active=${school.active}` });
   }

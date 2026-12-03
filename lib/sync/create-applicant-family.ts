@@ -23,6 +23,7 @@
 // When the family later reaches Enrolled, the enrolled-family sync finds this
 // family through the contact link and adds the student to it — same login.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { withTransaction, query } from '@/lib/db';
 import { loadGhlClient } from '@/lib/ghl/client';
 import { getContact } from '@/lib/ghl/contacts';
@@ -43,6 +44,7 @@ export interface ApplicantResult {
 const lc = (e: string | null | undefined) => (e ?? '').trim().toLowerCase();
 
 export async function createApplicantFamily(schoolId: string, contactId: string): Promise<ApplicantResult> {
+  await assertNotVotelSchool(schoolId, 'applicant family creation');
   if (!contactId) return { ok: false, created: false, reason: 'no_contact_id' };
 
   // Idempotency: a parent already linked to this contact means a portal

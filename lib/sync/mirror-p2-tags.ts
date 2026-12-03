@@ -22,6 +22,7 @@
 // PRIMARY on any family are excluded — a split-household spouse's own
 // contact is a real household record, not a communication mirror.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { query } from '@/lib/db';
 import { loadGhlClient } from '@/lib/ghl/client';
 import { loadSchoolSettings } from '@/lib/school-settings';
@@ -41,6 +42,7 @@ export interface MirrorP2TagsResult {
 }
 
 export async function mirrorP2Tags(schoolId: string): Promise<MirrorP2TagsResult> {
+  await assertNotVotelSchool(schoolId, 'parent-2 tag mirror');
   const settings = await loadSchoolSettings(schoolId);
   if (!settings.promote_parent2) {
     return { ran: false, pairs: 0, updated: 0, tags_added: 0, tags_removed: 0, errors: 0 };

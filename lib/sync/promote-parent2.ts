@@ -14,6 +14,7 @@
 //
 // Returns a result summary per family for the operator UI.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { query } from '@/lib/db';
 import { loadGhlClient, type GhlClient } from '@/lib/ghl/client';
 import { upsertContactByEmail } from '@/lib/ghl/contacts';
@@ -123,6 +124,7 @@ export async function promoteParent2sForSchool(
   schoolId: string,
   opts?: { dryRun?: boolean; familyIds?: string[] },
 ): Promise<PromoteResult> {
+  await assertNotVotelSchool(schoolId, 'parent-2 promotion');
   // Gather one row per family with both parents laterally joined.
   const familyFilter = opts?.familyIds?.length
     ? `AND f.id = ANY($2::uuid[])`

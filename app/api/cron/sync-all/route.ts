@@ -22,6 +22,7 @@ import { importGhlDocuments } from '@/lib/sync/import-ghl-documents';
 import { backfillProgramFromGrade } from '@/lib/sync/program-from-grade';
 import { syncOpportunityStudentFields } from '@/lib/sync/opportunity-student-fields';
 import { preEnrollProspects } from '@/lib/sync/pre-enroll-prospects';
+import { assertNotVotelSchool, VotelSchoolSyncBlockedError } from '@/lib/votel/school-guard';
 import { runGhlSync, SyncSkippedError, type SyncResult } from '@/lib/sync/run-ghl-sync';
 import { backfillStudentIds } from '@/lib/sync/student-id-backfill';
 import { syncGhlAttributes } from '@/lib/sync/ghl-attributes';
@@ -109,6 +110,8 @@ async function runForAll(): Promise<NextResponse> {
     if (Date.now() - started > BUDGET_MS) { deferred.push(s.name); continue; }
     const t0 = Date.now();
     try {
+      // A Votel-configured school never runs ANY GHL sync step (guard throws before any GHL call or DB rewrite).
+      await assertNotVotelSchool(s.id, 'scheduled sync');
       // Snapshot mode: full destructive family-graph rebuild from GHL.
       // attributes_only mode (import-managed rosters like DGM/MCH):
       // SKIP the destructive sync — their family graph is the source of
@@ -260,6 +263,14 @@ async function runForAll(): Promise<NextResponse> {
       okCount++;
     } catch (err) {
       const dur = Date.now() - t0;
+      if (err instanceof VotelSchoolSyncBlockedError) {
+        await query(
+          `INSERT INTO widget_fetch_log (school_id, dashboard_slug, widget_id, duration_ms, error)
+           VALUES ($1, '_sync', 'cron', $2, $3)`,
+          [s.id, dur, 'Skipped: Votel school (GHL sync disabled).'],
+        ).catch(() => undefined);
+        continue;
+      }
       if (err instanceof SyncSkippedError) {
         // A previous invocation is still mid-rebuild on this school (the
         // 5-minute cadence overlaps any run longer than 5 minutes). Not a

@@ -13,6 +13,7 @@
 // Always returns 200 (except bad token → 401) so GHL doesn't retry-storm:
 // any miss is caught by the cron within 15 minutes anyway.
 
+import { isVotelSchool } from '@/lib/votel/school-guard';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import crypto from 'node:crypto';
@@ -78,6 +79,7 @@ export async function POST(request: NextRequest) {
   );
   const school = rows[0];
   if (!school) return NextResponse.json({ ok: true, skipped: 'unknown location' });
+  if (await isVotelSchool(school.id)) return NextResponse.json({ ok: true, skipped: 'votel school' });
   if ((school.sync_mode ?? 'snapshot') !== 'attributes_only' || !school.active) {
     return NextResponse.json({ ok: true, skipped: `sync_mode=${school.sync_mode} billing_active=${school.active}` });
   }

@@ -20,6 +20,7 @@
 // so we MUST 200 even for "nothing to do" cases (unknown location,
 // unknown contact id, duplicate event) — otherwise GHL retries forever.
 
+import { isVotelSchool } from '@/lib/votel/school-guard';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import crypto from 'node:crypto';
@@ -509,7 +510,13 @@ export async function POST(request: NextRequest) {
   let rowsAffected = 0;
   let errorMessage: string | null = null;
 
-  if (schoolId && contact.contact_id
+  // Votel schools: Votel is the source of truth. GHL contact events must NEVER overwrite their parents/students.
+  // Fail closed: if the check itself errors, nothing is applied.
+  let votelBlocked = false;
+  if (schoolId) { try { votelBlocked = await isVotelSchool(schoolId); } catch (e) { votelBlocked = true; errorMessage = `votel guard error: ${e instanceof Error ? e.message : String(e)}`; } }
+  if (votelBlocked && !errorMessage) errorMessage = 'Votel school: GHL contact sync disabled';
+
+  if (schoolId && !votelBlocked && contact.contact_id
       && (contact.event_type === 'ContactUpdate' || contact.event_type === 'ContactCreate'
           || contact.event_type.toLowerCase().includes('contact'))) {
     try {

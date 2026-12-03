@@ -20,6 +20,7 @@
 //
 // Gated on schools.settings.pre_enroll_prospects (default off).
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { query } from '@/lib/db';
 import { loadGhlClient } from '@/lib/ghl/client';
 import { fetchAllOpportunities, fetchPipelines } from '@/lib/ghl/pipelines';
@@ -59,6 +60,7 @@ export async function preEnrollProspects(
   schoolId: string,
   opts?: { dryRun?: boolean; limit?: number; force?: boolean },
 ): Promise<PreEnrollResult> {
+  await assertNotVotelSchool(schoolId, 'pre-enroll prospects');
   const dryRun = opts?.dryRun === true;
   const limit = Math.min(opts?.limit ?? MAX_WRITES_PER_RUN, MAX_WRITES_PER_RUN);
   const result: PreEnrollResult = { ran: false, dry_run: dryRun, set: 0, already_has_status: 0, unmatched: 0, errors: 0, students: [] };

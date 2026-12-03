@@ -22,6 +22,7 @@
 //
 // Always 200 (except a bad token → 401) so GHL doesn't retry-storm.
 
+import { isVotelSchool } from '@/lib/votel/school-guard';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import crypto from 'node:crypto';
@@ -149,6 +150,7 @@ export async function POST(request: NextRequest) {
     if (rows[0]) { schoolId = rows[0].id; schoolName = rows[0].display_name || rows[0].name; supportEmail = rows[0].support_email; }
   }
   if (!schoolId) return NextResponse.json({ ok: true, skipped: 'unknown location' });
+  if (await isVotelSchool(schoolId)) return NextResponse.json({ ok: true, skipped: 'votel school' });
 
   const settings = await loadSchoolSettings(schoolId);
   if (!settings.applicant_invites) return NextResponse.json({ ok: true, skipped: 'applicant invites not enabled for this school' });

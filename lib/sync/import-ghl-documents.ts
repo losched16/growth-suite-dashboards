@@ -23,6 +23,7 @@
 // (school_id, ghl_document_id) ledger. Best-effort: failures log and the
 // document retries next cycle (only the ledger insert marks it done).
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { query } from '@/lib/db';
 import { loadGhlClient } from '@/lib/ghl/client';
 import { loadSchoolSettings } from '@/lib/school-settings';
@@ -152,6 +153,7 @@ export interface ImportGhlDocumentsResult {
 }
 
 export async function importGhlDocuments(schoolId: string): Promise<ImportGhlDocumentsResult> {
+  await assertNotVotelSchool(schoolId, 'document import');
   const result: ImportGhlDocumentsResult = { ran: false, completed_seen: 0, processed: 0, fields_set: 0, not_complete_set: 0, pickup_people_added: 0, errors: 0 };
   const settings = await loadSchoolSettings(schoolId);
   if (!settings.ghl_documents_sync) return result;

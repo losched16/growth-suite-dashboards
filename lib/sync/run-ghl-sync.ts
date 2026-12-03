@@ -12,6 +12,7 @@
 // Idempotent. Re-runnable. Single SQL transaction so partial failures
 // don't leave the school in a half-synced state.
 
+import { assertNotVotelSchool } from '@/lib/votel/school-guard';
 import { withTransaction, query } from '@/lib/db';
 import { loadGhlClient, type GhlClient } from '@/lib/ghl/client';
 import { searchContacts, type GhlContact } from '@/lib/ghl/contacts';
@@ -1117,6 +1118,7 @@ export interface RunGhlSyncOptions {
 }
 
 export async function runGhlSync(schoolId: string, opts: RunGhlSyncOptions = {}): Promise<SyncResult> {
+  await assertNotVotelSchool(schoolId, 'roster sync');
   const client = await loadGhlClient(schoolId);
   const config = await loadSchoolFieldSchema(schoolId);
   const schema = await fetchFieldSchema(client);
