@@ -68,7 +68,7 @@ export interface SubLite { familyId: string; studentId: string | null; syncStatu
 export interface Rollup { eligible: number; completed: number; pending: number; needsAttention: number }
 
 const OK: SyncStatus[] = ['synced', 'no_changes'];
-const ATTENTION: SyncStatus[] = ['failed', 'failed_permanent', 'unverified'];
+const ATTENTION: SyncStatus[] = ['failed', 'failed_permanent', 'unverified', 'conflict'];
 
 /**
  * pending        = eligible families with NO submission yet
@@ -91,4 +91,5 @@ export function rollup(eligibleFamilyIds: string[], subs: SubLite[]): Rollup {
 export const STATUS_LABEL: Record<SyncStatus, string> = {
   pending: 'Saved — CRM sync pending', in_flight: 'Syncing…', synced: 'Synced to Votel (verified)',
   failed: 'CRM sync failed — will retry', unverified: 'Needs review', failed_permanent: 'CRM sync failed — gave up', no_changes: 'Saved (nothing to sync)',
+  conflict: 'Conflict — Votel changed after the parent opened the form',
 };

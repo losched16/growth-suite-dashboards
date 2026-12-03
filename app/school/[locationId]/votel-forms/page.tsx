@@ -16,7 +16,7 @@ import { adaptVotelForm } from '@/lib/votel/form-adapter';
 import type { VotelForm } from '@/lib/votel/types';
 import * as q from '@/lib/votel/admin-queries';
 import {
-  registerFormAction, decideImportAction, createAssignmentAction, setAssignmentStatusAction, retrySyncAction,
+  registerFormAction, resolveConflictAction, decideImportAction, createAssignmentAction, setAssignmentStatusAction, retrySyncAction,
 } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -150,7 +150,14 @@ export default async function VotelFormsPage({ params, searchParams }: { params:
               <table className="mt-2 w-full text-xs"><tbody>
                 {mine.filter((s) => statusFilter === 'attention' ? !['synced', 'no_changes'].includes(s.syncStatus) : statusFilter === 'ok' ? ['synced', 'no_changes'].includes(s.syncStatus) : true).map((s) => (
                   <tr key={s.id} className="border-t"><td className="py-1">{s.createdAt.slice(0, 16)}</td><td>{STATUS_LABEL[s.syncStatus]}</td><td className="text-slate-500">{s.lastError ?? ''}</td>
-                    <td className="text-right">{['failed', 'unverified'].includes(s.syncStatus) && <form action={retrySyncAction.bind(null, locationId, s.id)}><button className="rounded border px-2">Retry</button></form>}</td></tr>))}
+                    <td className="text-right">
+                      {['failed', 'unverified'].includes(s.syncStatus) && <form action={retrySyncAction.bind(null, locationId, s.id)}><button className="rounded border px-2">Retry</button></form>}
+                      {s.syncStatus === 'conflict' && (
+                        <span className="inline-flex gap-1">
+                          <form action={resolveConflictAction.bind(null, locationId, s.id, 'keep')}><button className="rounded border px-2" title="Keep the newer value in Votel; drop the parent's change">Keep Votel value</button></form>
+                          <form action={resolveConflictAction.bind(null, locationId, s.id, 'apply')}><button className="rounded border px-2" title="Overwrite Votel with the parent's answer">Apply parent answer</button></form>
+                        </span>)}
+                    </td></tr>))}
               </tbody></table>
             </details>))}
         </section>

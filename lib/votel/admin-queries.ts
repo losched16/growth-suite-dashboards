@@ -104,6 +104,21 @@ export async function queueRetry(schoolId: string, submissionId: string): Promis
   return (r.rowCount ?? 0) === 1;
 }
 
+/**
+ * Resolve a stale-overwrite conflict (a human decision; automation never does this).
+ *  apply: re-queue the parent's answer; the portal re-reads Votel and overwrites (baseline reset).
+ *  keep : keep Votel's newer value; the parent's change is dropped (row becomes no_changes, reason recorded).
+ */
+export async function resolveConflict(schoolId: string, submissionId: string, decision: 'apply' | 'keep'): Promise<boolean> {
+  const r = decision === 'apply'
+    ? await query(`UPDATE votel_submissions SET sync_status='pending', attempts=0, next_attempt_at=now(), last_error='conflict_resolved_apply',
+                           patch = jsonb_set(patch, '{before}', '{}'::jsonb), updated_at=now()
+                    WHERE id=$2 AND school_id=$1 AND sync_status='conflict'`, [schoolId, submissionId])
+    : await query(`UPDATE votel_submissions SET sync_status='no_changes', next_attempt_at=NULL, last_error='conflict_kept_votel_value', updated_at=now()
+                    WHERE id=$2 AND school_id=$1 AND sync_status='conflict'`, [schoolId, submissionId]);
+  return (r.rowCount ?? 0) === 1;
+}
+
 export interface FileMeta { id: string; fieldKey: string; originalFilename: string; mimeType: string; sizeBytes: number; sha256: string; uploadedAt: string }
 /** Metadata only (never the bytes). Scoped by school. Downloads go through a guarded route, not this query. */
 export async function listSubmissionFiles(schoolId: string, submissionId: string): Promise<FileMeta[]> {

@@ -118,6 +118,22 @@ T('tracking + retry: statuses roll up per school; retry only requeues failed/unv
   assert.deepEqual((await sql(`SELECT sync_status s FROM votel_submissions WHERE id=ANY($1) ORDER BY 1`, [[failed, unver]])).map((r) => r.s), ['pending', 'pending']);
   assert.equal((await sql(`SELECT sync_status s FROM votel_submissions WHERE id=$1`, [other]))[0].s, 'failed');
 });
+T('conflict resolution: only conflict rows, only own school; apply re-queues with baseline reset; keep drops the parent change', async () => {
+  const [asg] = await sql(`SELECT id FROM votel_form_assignments WHERE school_id=$1 LIMIT 1`, [S1]);
+  const patch = JSON.stringify({ contactId: 'c', fields: { custom_x: 'new' }, before: { custom_x: 'seen' } });
+  const mk = (school: string, fam: string, parent: string, st: string) => q.query(`INSERT INTO votel_submissions (school_id,family_id,parent_id,assignment_id,votel_form_id,form_version,idempotency_key,answers,sync_status,attempts,patch) VALUES ($1,$2,$3,$4,$5,'1.1',$6,'{}',$7,3,$8) RETURNING id`, [school, fam, parent, asg.id, FORM, crypto.randomBytes(8).toString('hex'), st, patch]).then((r) => r.rows[0].id as string);
+  const c1 = await mk(S1, FA, PA, 'conflict'), c2 = await mk(S1, FB, PB, 'conflict'), failed = await mk(S1, FA, PA, 'failed'), other = await mk(S2, FC, PC, 'conflict');
+  assert.equal(await aq.resolveConflict(S1, failed, 'apply'), false, 'not a conflict');
+  assert.equal(await aq.resolveConflict(S2, c1, 'apply'), false, 'other school cannot resolve');
+  assert.equal(await aq.resolveConflict(S1, c1, 'apply'), true);
+  const [r1] = await sql(`SELECT sync_status s, attempts a, patch p FROM votel_submissions WHERE id=$1`, [c1]);
+  assert.equal(r1.s, 'pending'); assert.equal(r1.a, 0); assert.deepEqual(r1.p.before, {}); assert.deepEqual(r1.p.fields, { custom_x: 'new' });
+  assert.equal(await aq.resolveConflict(S1, c2, 'keep'), true);
+  const [r2] = await sql(`SELECT sync_status s, last_error e FROM votel_submissions WHERE id=$1`, [c2]);
+  assert.equal(r2.s, 'no_changes'); assert.equal(r2.e, 'conflict_kept_votel_value');
+  assert.equal((await sql(`SELECT sync_status s FROM votel_submissions WHERE id=$1`, [other]))[0].s, 'conflict');
+  assert.equal(await aq.resolveConflict(S1, c1, 'keep'), false, 'already resolved');
+});
 T('submission files: school sees metadata for its own submissions only (never the bytes, never another school\'s)', async () => {
   const [asg] = await sql(`SELECT id FROM votel_form_assignments WHERE school_id=$1 LIMIT 1`, [S1]);
   const sub = async (school: string, fam: string, parent: string) => (await q.query(`INSERT INTO votel_submissions (school_id,family_id,parent_id,assignment_id,votel_form_id,form_version,idempotency_key,answers) VALUES ($1,$2,$3,$4,$5,'1.1',$6,'{}') RETURNING id`, [school, fam, parent, asg.id, FORM, crypto.randomBytes(8).toString('hex')])).rows[0].id as string;

@@ -64,6 +64,12 @@ export async function setAssignmentStatusAction(locationId: string, id: string, 
   return back(locationId, ok ? `Assignment ${status}.` : 'Assignment not found.', ok ? 'msg' : 'err');
 }
 
+export async function resolveConflictAction(locationId: string, submissionId: string, decision: 'apply' | 'keep') {
+  const school = await guard(locationId);
+  const ok = await q.resolveConflict(school.id, submissionId, decision);
+  return back(locationId, ok ? (decision === 'apply' ? 'Parent answer re-queued; Votel will be overwritten after a fresh read.' : "Kept Votel's current value; the parent's change was not applied.") : 'Only conflicts can be resolved here.', ok ? 'msg' : 'err');
+}
+
 export async function retrySyncAction(locationId: string, submissionId: string) {
   const school = await guard(locationId);
   const ok = await q.queueRetry(school.id, submissionId);
