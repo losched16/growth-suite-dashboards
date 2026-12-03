@@ -26,6 +26,7 @@ type SearchParams = Promise<{ print?: string; msg?: string; err?: string }>;
 
 interface FormDef {
   print_back_page?: string | null;
+  print_back_pages?: string[] | null;
   id: string;
   slug: string;
   display_name: string;
@@ -111,7 +112,7 @@ export default async function SubmissionDetail({
   if (!school) notFound();
 
   const { rows: defRows } = await query<FormDef>(
-    `SELECT id, slug, display_name, description, field_schema, print_back_page
+    `SELECT id, slug, display_name, description, field_schema, print_back_page, print_back_pages
        FROM portal_form_definitions
       WHERE id = $1 AND school_id = $2`,
     [formId, school.id],
@@ -337,6 +338,17 @@ export default async function SubmissionDetail({
         <footer className="mt-4 text-[11px] text-slate-400 print:text-slate-600 text-center">
           Generated from {school.name ?? 'Growth Suite'} parent portal — Submission ID {sub.id}
         </footer>
+
+        {/* Pre-made pages the school wants behind every printed submission of this form
+            (e.g. the state medication consent form). Print-only; each starts a new page. */}
+        {Array.isArray(def.print_back_pages) && def.print_back_pages.length > 0 ? (
+          <div className="hidden print:block">
+            {def.print_back_pages.map((src, i) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={i} src={src} alt="" style={{ display: 'block', breakBefore: 'page', pageBreakBefore: 'always', maxHeight: '9.6in', maxWidth: '100%', margin: '0 auto' }} />
+            ))}
+          </div>
+        ) : null}
 
       </div>
     </main>
