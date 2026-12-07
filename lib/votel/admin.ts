@@ -209,11 +209,12 @@ export function parsePublish(get: (k: string) => string | null, getAll: (k: stri
   const errors: string[] = [];
   const s = (k: string) => (get(k) ?? '').trim();
   const votelFormId = s('votel_form_id'); const academicYear = s('academic_year'); const dueDate = s('due_date') || null;
-  const audience = s('audience') === 'family' ? 'family' : 'all'; const familyId = s('family_id') || null;
+  // Audience is derived from the family picker: a chosen family means "just that family", empty means every family.
+  const familyId = s('family_id') || null; const audience: 'all' | 'family' = familyId ? 'family' : 'all';
   const scope = s('scope') === 'student' ? 'student' : 'family';
   if (!UUID.test(votelFormId)) errors.push('choose a form');
   if (!/^\d{4}-\d{2}(\d{2})?$/.test(academicYear)) errors.push('academic year must look like 2026-27');
   if (dueDate && !isRealDate(dueDate)) errors.push('deadline must be a real date');
-  if (audience === 'family' && !(familyId && UUID.test(familyId))) errors.push('choose which family completes the form');
-  return errors.length ? { ok: false, errors } : { ok: true, value: { votelFormId, academicYear, dueDate, required: ['on', 'true', '1'].includes(s('required')), audience, familyId: audience === 'family' ? familyId : null, scope, advancedWritable: getAll('advanced_writable').filter((x) => /^custom_[a-z0-9_]{1,120}$/.test(x)) } };
+  if (familyId && !UUID.test(familyId)) errors.push('choose which family completes the form');
+  return errors.length ? { ok: false, errors } : { ok: true, value: { votelFormId, academicYear, dueDate, required: ['on', 'true', '1'].includes(s('required')), audience, familyId, scope, advancedWritable: getAll('advanced_writable').filter((x) => /^custom_[a-z0-9_]{1,120}$/.test(x)) } };
 }

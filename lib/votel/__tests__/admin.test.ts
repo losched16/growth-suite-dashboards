@@ -157,11 +157,12 @@ test('version review: cosmetic edits are not material; writable/validation/compl
 test('parsePublish: everyone vs one family, per family vs per student, deadline and required', () => {
   const F = '3b45cea2-5cf7-4335-975e-266440f8995f'; const FAM = '8369e2c4-4f66-41c4-8f0f-98684d69815f';
   const g = (o: Record<string, string>) => (k: string) => o[k] ?? null; const none = () => [] as string[];
-  const ok = parsePublish(g({ votel_form_id: F, academic_year: '2026-27', due_date: '2026-09-01', required: 'on', audience: 'family', family_id: FAM, scope: 'student' }), none);
+  const ok = parsePublish(g({ votel_form_id: F, academic_year: '2026-27', due_date: '2026-09-01', required: 'on', family_id: FAM, scope: 'student' }), none);
   assert.ok(ok.ok && ok.value.familyId === FAM && ok.value.scope === 'student' && ok.value.required && ok.value.dueDate === '2026-09-01');
-  const all = parsePublish(g({ votel_form_id: F, academic_year: '2026-27', audience: 'all', family_id: FAM }), none);
-  assert.ok(all.ok && all.value.familyId === null && all.value.scope === 'family' && !all.value.required, 'family id is ignored for "all families"');
-  assert.ok(!parsePublish(g({ votel_form_id: F, academic_year: '2026-27', audience: 'family' }), none).ok, 'one-family audience needs a family');
+  const all = parsePublish(g({ votel_form_id: F, academic_year: '2026-27', family_id: '' }), none);
+  assert.ok(all.ok && all.value.familyId === null && all.value.audience === 'all' && all.value.scope === 'family' && !all.value.required, 'empty family picker = all families');
+  assert.ok(ok.ok && ok.value.audience === 'family', 'a chosen family means just that family (regression: the UI posts family_id only)');
+  assert.ok(!parsePublish(g({ votel_form_id: F, academic_year: '2026-27', family_id: 'not-a-uuid' }), none).ok, 'a malformed family id is rejected, never widened to all families');
   assert.ok(!parsePublish(g({ votel_form_id: 'x', academic_year: '26', due_date: '2026-02-31' }), none).ok);
   const adv = parsePublish(g({ votel_form_id: F, academic_year: '2026-27' }), () => ['custom_ok', 'first_name', 'x; drop']);
   assert.ok(adv.ok && JSON.stringify(adv.value.advancedWritable) === '["custom_ok"]', 'advanced list only accepts custom_* keys');
