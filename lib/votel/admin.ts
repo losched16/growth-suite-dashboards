@@ -65,22 +65,38 @@ export function parseAssignment(get: (k: string) => string | null): { ok: true; 
 }
 
 // ---- tracking --------------------------------------------------------------
-export interface SubLite { familyId: string; studentId: string | null; syncStatus: SyncStatus }
+export interface SubLite { familyId: string; studentId: string | null; syncStatus: SyncStatus; assignmentId?: string; createdAt: string; id?: string }
 export interface Rollup { eligible: number; completed: number; pending: number; needsAttention: number }
 
 const OK: SyncStatus[] = ['synced', 'no_changes'];
 const ATTENTION: SyncStatus[] = ['failed', 'failed_permanent', 'unverified', 'conflict'];
 
 /**
+ * CURRENT submissions: for every (assignment, family, student) the LATEST submission is the one that
+ * decides status. Older rows stay in the audit trail (the Submissions table lists all of them) but a
+ * superseded failure/pending/conflict no longer makes a family "Needs attention". Ties on createdAt
+ * fall back to id so the result is deterministic. Pure.
+ */
+export function currentSubmissions<T extends SubLite>(subs: T[]): T[] {
+  const latest = new Map<string, T>();
+  for (const s of subs) {
+    const key = `${s.assignmentId ?? ''}|${s.familyId}|${s.studentId ?? ''}`;
+    const cur = latest.get(key);
+    if (!cur || s.createdAt > cur.createdAt || (s.createdAt === cur.createdAt && (s.id ?? '') > (cur.id ?? ''))) latest.set(key, s);
+  }
+  return [...latest.values()];
+}
+
+/**
  * pending        = eligible families with NO submission yet
- * completed      = families whose latest-known submission synced (or had nothing to sync)
- * needsAttention = submissions the school must look at: failed / unverified, or still
- *                  `pending` sync (parent answered; CRM not confirmed) — NEVER counted as completed.
+ * completed      = families whose CURRENT submission(s) all synced (or had nothing to sync)
+ * needsAttention = families whose CURRENT submission failed / is unverified / in conflict, or is still
+ *                  `pending` / `in_flight` (parent answered; CRM not confirmed) — NEVER counted as completed.
  */
 export function rollup(eligibleFamilyIds: string[], subs: SubLite[]): Rollup {
   const eligible = new Set(eligibleFamilyIds);
   const byFamily = new Map<string, SubLite[]>();
-  for (const s of subs) if (eligible.has(s.familyId)) byFamily.set(s.familyId, [...(byFamily.get(s.familyId) ?? []), s]);
+  for (const s of currentSubmissions(subs)) if (eligible.has(s.familyId)) byFamily.set(s.familyId, [...(byFamily.get(s.familyId) ?? []), s]);
   let completed = 0; let needsAttention = 0;
   for (const list of byFamily.values()) {
     if (list.some((s) => ATTENTION.includes(s.syncStatus) || s.syncStatus === 'pending' || s.syncStatus === 'in_flight')) needsAttention++;
@@ -117,10 +133,87 @@ export function explainIssue(code: string, message: string): { title: string; ac
 
 // ---- per-family completion view --------------------------------------------
 export type FamilyState = 'completed' | 'pending' | 'syncing' | 'needs_attention' | 'conflict';
-export function familyState(subs: Array<Pick<SubLite, 'syncStatus'>>): FamilyState {
+export function familyState(subs: Array<Pick<SubLite, 'syncStatus'> & Partial<SubLite>>): FamilyState {
   if (subs.length === 0) return 'pending';
-  if (subs.some((s) => s.syncStatus === 'conflict')) return 'conflict';
-  if (subs.some((s) => ['failed', 'failed_permanent', 'unverified'].includes(s.syncStatus))) return 'needs_attention';
-  if (subs.some((s) => ['pending', 'in_flight'].includes(s.syncStatus))) return 'syncing';
+  // Only the latest submission per (assignment, student) counts; history is shown elsewhere.
+  const cur = currentSubmissions(subs.map((s, i) => ({ familyId: '', studentId: null, createdAt: '', id: String(i).padStart(6, '0'), ...s })) as SubLite[]);
+  if (cur.some((s) => s.syncStatus === 'conflict')) return 'conflict';
+  if (cur.some((s) => ['failed', 'failed_permanent', 'unverified'].includes(s.syncStatus))) return 'needs_attention';
+  if (cur.some((s) => ['pending', 'in_flight'].includes(s.syncStatus))) return 'syncing';
   return 'completed';
+}
+
+// ---- safe writeback defaults ------------------------------------------------
+// The one-click "Publish to Parent Portal" flow approves writeback automatically ONLY for fields that are
+// clearly parent-supplied family/student information. Anything that looks like identity, finance, status /
+// pipeline / operational data, or consent bookkeeping is NEVER auto-authorized: it stays prefill-only until
+// an administrator ticks it under "Advanced field permissions". Unmapped nodes never write anywhere
+// (checkApproval already requires every writable field to be mapped by this exact version).
+const SENSITIVE_KEY = /(^|_)(email|phone|mobile|password|pin|ssn|dob_verified|balance|tuition|invoice|payment|stripe|card|bank|account|discount|aid|fee|price|amount|status|stage|pipeline|tag|tags|owner|assigned|source|dnd|consent_status|opt_?in|opt_?out|enrol(l)?ment|admission|decision|internal|staff|note_internal|score|rating|workflow|automation|id)(_|$)/i;
+
+export interface WritableDefaults { safe: string[]; needsAuthorization: Array<{ field: string; reason: string }> }
+export function defaultWritableFields(mappings: Record<string, string>): WritableDefaults {
+  const safe: string[] = []; const needsAuthorization: WritableDefaults['needsAuthorization'] = [];
+  for (const f of writableCandidates(mappings)) {
+    if (SENSITIVE_KEY.test(f)) needsAuthorization.push({ field: f, reason: 'Looks like identity, billing, status or operational data — prefill only unless you authorize it.' });
+    else safe.push(f);
+  }
+  return { safe, needsAuthorization };
+}
+
+// ---- version-change review --------------------------------------------------
+export interface VersionDiff { material: boolean; reasons: string[] }
+type DiffNode = { id: string; type?: string; required?: boolean; contactField?: string | null; selectOptions?: { options?: Array<{ value: string }> }; [k: string]: unknown };
+const INPUT_TYPES_IGNORED = new Set(['button', 'statement', 'section', 'heading', 'divider', 'paragraph', 'image']);
+const optSig = (n: DiffNode) => (n.selectOptions?.options ?? []).map((o) => o.value).sort().join('|');
+
+/**
+ * A new native-form version needs a human review when it changes anything that affects what may be
+ * WRITTEN to a contact, how answers are VALIDATED, or what COMPLETES the form. Pure label / helper-text /
+ * ordering / layout edits are not material. Conservative: unknown differences in these properties are material.
+ */
+export function diffFormVersions(prev: ReadonlyArray<DiffNode>, next: ReadonlyArray<DiffNode>, approvedWritable: string[] = []): VersionDiff {
+  const reasons: string[] = [];
+  const P = new Map(prev.map((n) => [n.id, n])); const N = new Map(next.map((n) => [n.id, n]));
+  for (const [id, n] of N) {
+    const o = P.get(id);
+    const isInput = !INPUT_TYPES_IGNORED.has(String(n.type));
+    if (!o) {
+      if (isInput) reasons.push(n.required ? `New required question "${n.label ?? id}" (changes what completes the form).` : `New question "${n.label ?? id}".`);
+      if (n.contactField) reasons.push(`New question maps to ${n.contactField}.`);
+      continue;
+    }
+    if (o.type !== n.type) reasons.push(`"${n.label ?? id}" changed type (${o.type} → ${n.type}).`);
+    if ((o.contactField ?? '') !== (n.contactField ?? '')) reasons.push(`"${n.label ?? id}" now maps to ${n.contactField || 'no contact field'} (was ${o.contactField || 'none'}).`);
+    if (Boolean(o.required) !== Boolean(n.required)) reasons.push(`"${n.label ?? id}" is now ${n.required ? 'required' : 'optional'} (changes what completes the form).`);
+    if (optSig(o) !== optSig(n)) reasons.push(`"${n.label ?? id}" answer options changed (validation).`);
+    for (const k of ['validation', 'pattern', 'minLength', 'maxLength', 'min', 'max', 'fileOptions', 'conditions', 'condition', 'logic', 'defaultValue']) {
+      if (JSON.stringify(o[k] ?? null) !== JSON.stringify(n[k] ?? null)) reasons.push(`"${n.label ?? id}" ${k} changed.`);
+    }
+  }
+  for (const [id, o] of P) {
+    if (N.has(id)) continue;
+    if (!INPUT_TYPES_IGNORED.has(String(o.type))) reasons.push(`Question "${o.label ?? id}" was removed${o.contactField && approvedWritable.includes(o.contactField) ? ` (it was approved to write ${o.contactField})` : ''}.`);
+  }
+  return { material: reasons.length > 0, reasons: [...new Set(reasons)] };
+}
+
+// ---- one-click publish input ------------------------------------------------
+export interface PublishInput {
+  votelFormId: string; academicYear: string; dueDate: string | null; required: boolean;
+  audience: 'all' | 'family'; familyId: string | null;
+  scope: 'family' | 'student';
+  advancedWritable: string[];
+}
+export function parsePublish(get: (k: string) => string | null, getAll: (k: string) => string[]): { ok: true; value: PublishInput } | { ok: false; errors: string[] } {
+  const errors: string[] = [];
+  const s = (k: string) => (get(k) ?? '').trim();
+  const votelFormId = s('votel_form_id'); const academicYear = s('academic_year'); const dueDate = s('due_date') || null;
+  const audience = s('audience') === 'family' ? 'family' : 'all'; const familyId = s('family_id') || null;
+  const scope = s('scope') === 'student' ? 'student' : 'family';
+  if (!UUID.test(votelFormId)) errors.push('choose a form');
+  if (!/^\d{4}-\d{2}(\d{2})?$/.test(academicYear)) errors.push('academic year must look like 2026-27');
+  if (dueDate && !isRealDate(dueDate)) errors.push('deadline must be a real date');
+  if (audience === 'family' && !(familyId && UUID.test(familyId))) errors.push('choose which family completes the form');
+  return errors.length ? { ok: false, errors } : { ok: true, value: { votelFormId, academicYear, dueDate, required: ['on', 'true', '1'].includes(s('required')), audience, familyId: audience === 'family' ? familyId : null, scope, advancedWritable: getAll('advanced_writable').filter((x) => /^custom_[a-z0-9_]{1,120}$/.test(x)) } };
 }

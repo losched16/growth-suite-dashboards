@@ -10,13 +10,13 @@ import { notFound } from 'next/navigation';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
 import { AutoSubmitForm } from '@/lib/widgets/components/_shared/AutoSubmitForm';
 import { PreserveEmbedParams, clearHref } from '@/lib/widgets/components/_shared/PreserveEmbedParams';
-import { votelAdminEnabled, rollup, writableCandidates, STATUS_LABEL, explainIssue, familyState, type FamilyState } from '@/lib/votel/admin';
+import { votelAdminEnabled, rollup, writableCandidates, STATUS_LABEL, explainIssue, familyState, defaultWritableFields, diffFormVersions, type FamilyState } from '@/lib/votel/admin';
 import { createReadOnlyVotelClient } from '@/lib/votel/admin-server';
 import { adaptVotelForm } from '@/lib/votel/form-adapter';
 import type { VotelForm } from '@/lib/votel/types';
 import * as q from '@/lib/votel/admin-queries';
 import {
-  registerFormAction, resolveConflictAction, decideImportAction, createAssignmentAction, setAssignmentStatusAction, retrySyncAction,
+  registerFormAction, resolveConflictAction, decideImportAction, createAssignmentAction, setAssignmentStatusAction, retrySyncAction, publishFormAction,
 } from './actions';
 
 const STATE_TEXT: Record<FamilyState, string> = { completed: 'Completed', pending: 'Not started', syncing: 'Submitted — syncing', needs_attention: 'Needs attention', conflict: 'Conflict — review' };
@@ -43,18 +43,30 @@ export default async function VotelFormsPage({ params, searchParams }: { params:
   const pickStudents = pickFamily ? await q.listFamilyStudents(school.id, pickFamily) : [];
 
   // Discovery is a READ of Votel (no contact data); only when asked.
-  let discovered: Array<{ form: VotelForm; ok: boolean; errors: number; issues: Array<{ nodeId: string | null; code: string; message: string }> }> = [];
+  let discovered: Array<{ form: VotelForm; ok: boolean; errors: number; issues: Array<{ nodeId: string | null; code: string; message: string }>; mappings: Record<string, string> }> = [];
   let discoverError = '';
-  if (one(sp.discover) === '1') {
+  {
+    // Automatic discovery on every load (form layouts only; no contact data is read).
     try {
       discovered = (await createReadOnlyVotelClient().listForms()).map((form) => {
         const r = adaptVotelForm(form).report;
         const issues = r.issues.filter((i) => i.severity === 'error');
-        return { form, ok: r.ok, errors: issues.length, issues };
+        return { form, ok: r.ok, errors: issues.length, issues, mappings: adaptVotelForm(form).mappings };
       });
     } catch { discoverError = 'Could not list forms from Votel.'; }
   }
   const registered = new Set(imports.map((i) => i.votel_form_id));
+
+  const yr = new Date().getUTCFullYear() + (new Date().getUTCMonth() >= 6 ? 0 : -1);
+  const defaultYear = `${yr}-${String((yr + 1) % 100).padStart(2, '0')}`;
+  const cards = discovered.filter((d) => d.form.status !== 'draft').map((d) => {
+    const ad = adaptVotelForm(d.form);
+    const curImp = imports.find((i) => i.votel_form_id === d.form.id && i.version === ad.report.version && i.schema_hash === ad.report.schemaHash);
+    const prev = imports.find((i) => i.votel_form_id === d.form.id && i.status === 'approved' && i !== curImp);
+    const diff = !curImp || curImp.status !== 'approved' ? (prev ? diffFormVersions(prev.nodes, d.form.nodes as never, prev.writable_contact_fields) : null) : null;
+    const published = assignments.filter((a) => a.votel_form_id === d.form.id && a.status === 'published');
+    return { ...d, defaults: defaultWritableFields(d.mappings), diff, published, curImp };
+  });
 
   const rows = await Promise.all(assignments.map(async (a) => {
     const eligible = await q.eligibleFamilyIds(school.id, a);
@@ -68,18 +80,74 @@ export default async function VotelFormsPage({ params, searchParams }: { params:
     <main className="flex flex-1 flex-col bg-slate-50 p-6 min-h-screen">
       <div className="mx-auto w-full max-w-5xl space-y-8">
         <header>
-          <p className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">STAGING ONLY</p>
-          <h1 className="mt-2 text-xl font-semibold text-slate-900">Parent Portal — Votel Forms</h1>
-          <p className="text-sm text-slate-600">Forms are built in Votel. Here you register them, approve what may be written back to the contact, and publish them to parents. {school.name}</p>
+          <h1 className="mt-2 text-xl font-semibold text-slate-900">Parent Portal Forms</h1>
+          <p className="text-sm text-slate-600">Forms are built in Growth Suite. Publish them to parents here and track who has completed them. {school.name}</p>
           {one(sp.msg) && <p role="status" className="mt-3 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{one(sp.msg)}</p>}
           {one(sp.err) && <p role="alert" className="mt-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{one(sp.err)}</p>}
         </header>
 
+        {/* Publish: one card per native Votel form */}
+        <section className="rounded-lg border border-slate-200 bg-white p-4" data-testid="publish-section">
+          <h2 className="font-medium">Publish a form to the Parent Portal</h2>
+          <p className="text-sm text-slate-600">Create the form in Growth Suite first. It appears here automatically — pick who completes it and click Publish. Parents then see it under Forms.</p>
+          {discoverError && <p className="mt-2 text-sm text-rose-700">{discoverError}</p>}
+          {cards.length === 0 && !discoverError && <p className="mt-2 text-sm text-slate-500">No published forms found yet. Build and publish a form in Growth Suite, then reload this page.</p>}
+          <div className="mt-3 space-y-4">
+            {cards.map((c) => (
+              <div key={c.form.id} data-testid="form-card" className="rounded border border-slate-200 p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-medium">{c.form.name} <span className="text-xs font-normal text-slate-500">version {String(c.form.version)}</span></h3>
+                  <span className="text-xs">{c.published.length ? <span className="text-emerald-700">Published{c.published.some((p) => !p.family_id) ? ' to all families' : ` · ${c.published.length} assignment(s)`}</span> : <span className="text-slate-500">Not published</span>}</span>
+                </div>
+                {!c.ok ? (
+                  <div data-testid="incompat" className="mt-2 rounded border border-rose-200 bg-rose-50 p-2 text-sm text-rose-900">
+                    <p className="font-medium">This form can&apos;t be published yet — {c.errors} thing(s) to fix in Growth Suite:</p>
+                    <ul className="mt-1 list-disc pl-5 text-xs">{c.issues.map((i, n) => { const e = explainIssue(i.code, i.message); return <li key={n}><strong>{e.title}.</strong> {e.action}</li>; })}</ul>
+                  </div>
+                ) : (
+                  <>
+                    {c.diff && c.diff.material && (
+                      <div data-testid="review-changes" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                        <p className="font-medium">This form changed since you approved it — review before publishing:</p>
+                        <ul className="mt-1 list-disc pl-5 text-xs">{c.diff.reasons.map((r, n) => <li key={n}>{r}</li>)}</ul>
+                        <p className="mt-1 text-xs">Parents keep seeing the previous version until you publish this one.</p>
+                      </div>)}
+                    {c.diff && !c.diff.material && <p className="mt-2 text-xs text-slate-500">Minor wording/layout changes since your last approval — they will carry over automatically.</p>}
+                    <form action={publishFormAction.bind(null, locationId)} className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                      <input type="hidden" name="votel_form_id" value={c.form.id} />
+                      {c.diff?.material && <input type="hidden" name="confirm_review" value="1" />}
+                      <label className="flex flex-col gap-1">Who completes it
+                        <select name="family_id" className="rounded border p-1" defaultValue="" data-testid="who">
+                          <option value="">All families</option>{families.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                        </select></label>
+                      <label className="flex flex-col gap-1">One form per
+                        <select name="scope" className="rounded border p-1" defaultValue="family" data-testid="scope">
+                          <option value="family">Family</option><option value="student">Student</option></select></label>
+                      <label className="flex flex-col gap-1">Academic year<input name="academic_year" defaultValue={defaultYear} className="rounded border p-1" required /></label>
+                      <label className="flex flex-col gap-1">Deadline (optional)<input name="due_date" type="date" className="rounded border p-1" /></label>
+                      <label className="flex items-center gap-2 sm:col-span-2"><input type="checkbox" name="required" data-testid="required" /> Required — parents see a &ldquo;Required&rdquo; badge and overdue forms are flagged</label>
+                      {c.defaults.needsAuthorization.length > 0 && (
+                        <details className="sm:col-span-2" data-testid="advanced-fields">
+                          <summary className="cursor-pointer text-slate-600">Advanced field permissions</summary>
+                          <p className="mt-1 text-xs text-slate-600">By default parents can update only ordinary family and student information{c.defaults.safe.length ? ` (${c.defaults.safe.join(', ')})` : ''}. These fields look sensitive or operational, so they stay prefill-only unless you authorize them:</p>
+                          {c.defaults.needsAuthorization.map((f) => <label key={f.field} className="mr-4 mt-1 inline-flex items-center gap-1 text-xs" title={f.reason}><input type="checkbox" name="advanced_writable" value={f.field} /> {f.field}</label>)}
+                        </details>)}
+                      <button data-testid="publish-btn" className="rounded bg-emerald-700 px-3 py-2 font-medium text-white sm:col-span-2">Publish to Parent Portal</button>
+                    </form>
+                  </>)}
+              </div>))}
+          </div>
+        </section>
+
+        <details className="rounded-lg border border-slate-200 bg-white p-4" data-testid="advanced-tools">
+          <summary className="cursor-pointer font-medium text-slate-700">Advanced: manual import review &amp; assignments</summary>
+          <p className="mt-1 text-xs text-slate-500">Only needed to inspect import history, grant field permissions by hand, or create a draft assignment without publishing.</p>
+          <div className="mt-3 space-y-6">
         {/* 1. Discover */}
         <section className="rounded-lg border border-slate-200 bg-white p-4">
-          <h2 className="font-medium">1 · Refresh available forms from Votel</h2>
-          <p className="text-sm text-slate-600">Build the form in Votel's own form builder, then refresh here. Lists every form in the connected Votel account (form layouts only — no contact data is read).</p>
-          <a data-testid="refresh-forms" className="mt-2 inline-block rounded bg-slate-900 px-3 py-1.5 text-sm text-white" href={`?${new URLSearchParams({ ...(current.chrome ? { chrome: current.chrome } : {}), ...(current.embed_token ? { embed_token: current.embed_token } : {}), discover: '1' })}`}>Refresh forms</a>
+          <h2 className="font-medium">Register a form manually</h2>
+          <p className="text-sm text-slate-600">Build the form in Votel&apos;s own form builder, then refresh here. Lists every form in the connected Votel account (form layouts only — no contact data is read).</p>
+          <a data-testid="refresh-forms" className="mt-2 inline-block rounded bg-slate-900 px-3 py-1.5 text-sm text-white" href={`?${new URLSearchParams({ ...(current.chrome ? { chrome: current.chrome } : {}), ...(current.embed_token ? { embed_token: current.embed_token } : {}), discover: '1' })}`}>Reload forms</a>
           {discoverError && <p className="mt-2 text-sm text-rose-700">{discoverError}</p>}
           {discovered.length > 0 && (
             <table className="mt-3 w-full text-sm"><thead><tr className="text-left text-slate-500"><th>Form</th><th>Status</th><th>Version</th><th>Compatibility</th><th /></tr></thead><tbody>
@@ -143,15 +211,18 @@ export default async function VotelFormsPage({ params, searchParams }: { params:
               <option value="">{pickFamily ? 'Family-level form (no specific student)' : 'Pick a family first to assign per student'}</option>
               {pickStudents.map((st) => <option key={st.id} value={st.id}>{st.name || st.id.slice(0, 8)}</option>)}
             </select>
-            <label className="flex items-center gap-2"><input type="checkbox" name="required" data-testid="required" /> Required (parents see a "Required" badge; overdue is flagged)</label>
+            <label className="flex items-center gap-2"><input type="checkbox" name="required" data-testid="required" /> Required (parents see a &ldquo;Required&rdquo; badge; overdue is flagged)</label>
             <input name="grade_levels" placeholder="Grade levels (school-wide only; recorded, not enforced in v1)" className="col-span-2 rounded border p-1" />
             <button className="col-span-2 rounded bg-slate-900 px-3 py-1.5 text-white">Create draft assignment</button>
           </form>
         </section>
 
+          </div>
+        </details>
+
         {/* 4. Tracking */}
         <section className="rounded-lg border border-slate-200 bg-white p-4">
-          <h2 className="font-medium">4 · Tracking</h2>
+          <h2 className="font-medium">Tracking</h2>
           <AutoSubmitForm className="my-2 flex items-center gap-2 text-sm">
             <PreserveEmbedParams current={current} />
             <label>Show <select name="status" defaultValue={statusFilter} className="rounded border p-1">

@@ -1,51 +1,37 @@
 import type { NextConfig } from "next";
+import { parseFrameAncestors, NO_FRAMING } from "./lib/security/frame-ancestors";
 
-// Iframe-friendly CSP for /school/* routes (the school admin embed surface).
+// Embedding policy (CSP frame-ancestors).
 //
-// Default: allow any HTTPS origin to frame /school/*. Per-school auth is
-// already gated by `embed_token` (HMAC over locationId, verified in
-// proxy.ts) — without a valid token the iframe just shows the 401 page,
-// so allowing arbitrary parents doesn't leak data. GHL white-labeled
-// agencies serve from a huge variety of custom domains and we don't want
-// to play whack-a-mole maintaining an allowlist.
+// SECURE DEFAULT: only this app may frame its own pages. Growth Suite / Votel origins that may embed the
+// school dashboards are listed explicitly in GROWTH_SUITE_FRAME_ANCESTORS (space/comma separated exact
+// https origins or https://*.host wildcards). The legacy FRAME_ANCESTORS_OVERRIDE is still read so existing
+// deployments keep working, but it passes through the same validator: bare wildcards (`*`, `https:`) are
+// dropped. The previous behaviour — allow ANY https origin — is gone.
 //
-// If an operator wants to lock this down to a specific list of parent
-// origins, set FRAME_ANCESTORS_OVERRIDE in env (space- or comma-
-// separated). Example:
-//   FRAME_ANCESTORS_OVERRIDE="'self' https://*.gohighlevel.com"
-
-function readAncestors(): string {
-  const override = process.env.FRAME_ANCESTORS_OVERRIDE?.trim();
-  if (override) {
-    return override.split(/[\s,]+/).filter(Boolean).join(' ');
-  }
-  // Wildcard — any HTTPS origin can frame us. Token gate still applies.
-  return "https: 'self'";
+// Surfaces that are never embeddable: operator tools (/admin), operator login (/login).
+// Embeddable (allow-list only): /school/* and the staff sign-in surface (/staff, /api/auth/staff/*), because
+// a signed-out embedded view must be able to show the sign-in prompt.
+const embedDirective = parseFrameAncestors(process.env.GROWTH_SUITE_FRAME_ANCESTORS, process.env.FRAME_ANCESTORS_OVERRIDE);
+if (embedDirective.rejected.length) {
+  // eslint-disable-next-line no-console
+  console.warn('[security] ignored invalid frame-ancestors entries:', embedDirective.rejected.join(' '));
 }
+
+const noStore = { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate, max-age=0' };
+const csp = (value: string) => ({ key: 'Content-Security-Policy', value });
 
 const nextConfig: NextConfig = {
   async headers() {
     return [
-      {
-        source: '/school/:path*',
-        headers: [
-          {
-            key: 'Content-Security-Policy',
-            // frame-ancestors supersedes X-Frame-Options.
-            value: `frame-ancestors ${readAncestors()};`,
-          },
-          {
-            // Force browsers to refetch on every navigation. The school
-            // pages are operator-data and change as soon as the operator
-            // hits "Sync from GHL" — caching them risks showing stale data
-            // inside iframes. Also belt-and-suspenders against the case
-            // where a CSP/header change doesn't take effect because the
-            // browser cached the old response.
-            key: 'Cache-Control',
-            value: 'no-store, no-cache, must-revalidate, max-age=0',
-          },
-        ],
-      },
+      // School dashboards: operator data, changes as soon as operators act — never cached.
+      { source: '/school/:path*', headers: [csp(embedDirective.directive), noStore] },
+      { source: '/staff', headers: [csp(embedDirective.directive)] },
+      { source: '/api/auth/staff/:path*', headers: [csp(embedDirective.directive)] },
+      // Never embeddable.
+      { source: '/admin', headers: [csp(NO_FRAMING)] },
+      { source: '/admin/:path*', headers: [csp(NO_FRAMING)] },
+      { source: '/login', headers: [csp(NO_FRAMING)] },
     ];
   },
 };

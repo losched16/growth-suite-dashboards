@@ -5,6 +5,8 @@ import { SCHOOL_SESSION_COOKIE, verifySchoolSession } from '@/lib/auth/school';
 import { SESSION_COOKIE, verifySessionToken } from '@/lib/auth/operator';
 import { DashboardShell } from '@/components/DashboardShell';
 import { dashboardRegistry } from '@/lib/dashboards/registry';
+import { strictStaffAuth } from '@/lib/auth/strict';
+import { EmbeddedFrame } from '@/components/EmbeddedFrame';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -49,6 +51,9 @@ export default async function SchoolLayout({
   if (chromeMode === 'none') {
     return <div className="min-h-screen bg-gray-50">{children}</div>;
   }
+  // Embedded in the Growth Suite (Votel) sidebar: Growth Suite already provides navigation, so render only
+  // the page inside a branded, full-viewport frame. Authorization is still enforced below.
+  const embedded = chromeMode === 'embed';
   const classroomsOnly = chromeMode === 'classrooms';
   // `?chrome=portal`: one GHL menu link for the whole Parent Portal admin
   // area — sidebar shows ONLY the Parent Portal tools (Forms,
@@ -61,7 +66,7 @@ export default async function SchoolLayout({
   // the magic-link page. Legacy schools keep today's open-URL behavior.
   const ck = await cookies();
   const schoolSession = await verifySchoolSession(ck.get(SCHOOL_SESSION_COOKIE)?.value);
-  if (school.require_staff_login) {
+  if (school.require_staff_login || strictStaffAuth() || embedded) {
     const operatorSession = verifySessionToken(ck.get(SESSION_COOKIE)?.value);
     const authorized = operatorSession || (schoolSession && schoolSession.school_id === school.id);
     if (!authorized) redirect('/staff');
@@ -70,6 +75,8 @@ export default async function SchoolLayout({
   const signedInAs = schoolSession?.via === 'staff' && schoolSession.school_id === school.id
     ? schoolSession.user_name || schoolSession.user_email
     : null;
+
+  if (embedded) return <EmbeddedFrame schoolName={school.name}>{children}</EmbeddedFrame>;
 
   const allDashboards = await listSchoolDashboards(school.id, { onlyEnabled: true });
   const dashboards = portalOnly

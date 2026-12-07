@@ -39,6 +39,7 @@ import {
 } from '@/lib/auth/school';
 import { checkEmbedToken } from '@/lib/auth/embed';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
+import { strictStaffAuth } from '@/lib/auth/strict';
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -182,7 +183,7 @@ async function guardSchool(request: NextRequest) {
       // session — anonymous hits go to /staff instead. The layout's
       // own gate then re-checks the session it does have. Operators
       // pass straight through on their own cookie.
-      if (school.require_staff_login) {
+      if (school.require_staff_login || strictStaffAuth()) {
         if (verifySessionToken(request.cookies.get(OPERATOR_COOKIE)?.value)) {
           return passThroughWithChrome(request);
         }
@@ -356,7 +357,11 @@ function passThroughWithChrome(request: NextRequest): NextResponse {
   const schoolMatch = /^\/school\/([^/]+)/.exec(path);
   const locationId = schoolMatch?.[1] ?? '';
   const isForceLocation = FORCE_NO_CHROME_LOCATIONS.has(locationId);
-  const chrome = queryChrome || (isPaymentsHub || isForceLocation ? 'none' : '');
+  // Embedded mode (?chrome=embed) is remembered in a partitioned cookie so in-page redirects and links that
+  // drop the query string (server actions, form posts) stay inside the embedded layout. `?chrome=full`
+  // clears it. It carries no identity or authorization — only a layout preference.
+  const cookieChrome = request.cookies.get('gsd_chrome')?.value === 'embed' ? 'embed' : '';
+  const chrome = queryChrome || cookieChrome || (isPaymentsHub || isForceLocation ? 'none' : '');
   const response = chrome
     ? NextResponse.next({
         request: {
@@ -373,6 +378,11 @@ function passThroughWithChrome(request: NextRequest): NextResponse {
   // would surface as "page couldn't load" inside GHL. Force a fresh
   // round-trip every time so the auto-mint can re-run if needed.
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  if (queryChrome === 'embed' && cookieChrome !== 'embed') {
+    response.cookies.set({ name: 'gsd_chrome', value: 'embed', httpOnly: true, secure: true, sameSite: 'none', partitioned: true, path: '/school', maxAge: SCHOOL_SESSION_TTL_S });
+  } else if (queryChrome && queryChrome !== 'embed' && cookieChrome === 'embed') {
+    response.cookies.set({ name: 'gsd_chrome', value: '', httpOnly: true, secure: true, sameSite: 'none', partitioned: true, path: '/school', maxAge: 0 });
+  }
   return response;
 }
 

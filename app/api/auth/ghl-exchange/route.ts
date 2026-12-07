@@ -7,6 +7,7 @@ import {
   verifyGhlMenuLinkJwt,
 } from '@/lib/auth/school';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
+import { strictStaffAuth } from '@/lib/auth/strict';
 
 // GET or POST /api/auth/ghl-exchange?token=<GHL JWT>
 //
@@ -15,6 +16,9 @@ import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
 // support GET (preferred — what the menu link actually issues) and POST
 // (kept for future programmatic exchange).
 async function exchange(request: NextRequest) {
+  if (strictStaffAuth()) {
+    return NextResponse.json({ error: 'GHL token exchange is disabled in strict staff-auth mode' }, { status: 410 });
+  }
   const token = request.nextUrl.searchParams.get('token');
   if (!token) {
     return NextResponse.json({ error: 'token query param required' }, { status: 400 });

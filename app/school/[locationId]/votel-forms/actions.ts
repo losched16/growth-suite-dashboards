@@ -6,7 +6,7 @@
 
 import { notFound, redirect } from 'next/navigation';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
-import { votelAdminEnabled, checkApproval, parseAssignment, writableCandidates } from '@/lib/votel/admin';
+import { votelAdminEnabled, checkApproval, parseAssignment, writableCandidates, parsePublish, defaultWritableFields, diffFormVersions, explainIssue } from '@/lib/votel/admin';
 import { createReadOnlyVotelClient } from '@/lib/votel/admin-server';
 import { adaptVotelForm } from '@/lib/votel/form-adapter';
 import * as q from '@/lib/votel/admin-queries';
@@ -74,4 +74,56 @@ export async function retrySyncAction(locationId: string, submissionId: string) 
   const school = await guard(locationId);
   const ok = await q.queueRetry(school.id, submissionId);
   return back(locationId, ok ? 'Queued for retry.' : 'Only failed or needs-review submissions can be retried.', ok ? 'msg' : 'err');
+}
+
+/**
+ * One click: register (idempotent) → compatibility check → safe-default approval → publish.
+ * - Incompatible forms are refused with plain-language reasons; nothing is imported as approved.
+ * - Writeback defaults to parent-supplied custom fields only; sensitive/operational fields need the
+ *   explicit "Advanced field permissions" tick; unmapped nodes never write.
+ * - A NEW version of an already-approved form that changes mappings / validation / completion needs the
+ *   administrator to review the listed changes before it is published (confirm_review).
+ */
+export async function publishFormAction(locationId: string, formData: FormData) {
+  const school = await guard(locationId);
+  const parsed = parsePublish((k) => { const v = formData.get(k); return typeof v === 'string' ? v : null; }, (k) => formData.getAll(k).map(String));
+  if (!parsed.ok) return back(locationId, parsed.errors.join('; '), 'err');
+  const p = parsed.value;
+  let form;
+  try { form = await createReadOnlyVotelClient().getForm(p.votelFormId); } catch { return back(locationId, 'Could not read that form from Votel.', 'err'); }
+  const adapted = adaptVotelForm(form);
+  if (!adapted.report.ok) {
+    const first = adapted.report.issues.filter((i) => i.severity === 'error')[0];
+    const e = first ? explainIssue(first.code, first.message) : { title: 'This form is not compatible yet', action: 'Fix it in Votel and try again.' };
+    return back(locationId, `"${form.name}" cannot be published yet: ${e.title}. ${e.action}`, 'err');
+  }
+  await q.registerAndImport(school.id, form);
+  const version = adapted.report.version;
+  const imp = (await q.listImports(school.id)).find((i) => i.votel_form_id === form.id && i.version === version && i.schema_hash === adapted.report.schemaHash);
+  if (!imp) return back(locationId, 'Could not record the form import.', 'err');
+
+  if (imp.status === 'rejected') return back(locationId, 'This exact form version was rejected earlier. Change it in Votel (a new version) to publish.', 'err');
+  if (imp.status === 'pending_review') {
+    const prev = await q.latestApprovedImport(school.id, form.id, version);
+    const d = prev ? diffFormVersions(prev.nodes, imp.nodes, prev.writable_contact_fields) : { material: false, reasons: [] as string[] };
+    if (d.material && formData.get('confirm_review') !== '1') {
+      return back(locationId, `"${form.name}" changed in Votel since you approved it. Review before publishing: ${d.reasons.join(' ')} Open "Form changes to review" below.`, 'err');
+    }
+    const defaults = defaultWritableFields(imp.mappings);
+    const allowedAdvanced = new Set(defaults.needsAuthorization.map((x) => x.field));
+    const mappedNow = new Set(Object.values(imp.mappings));
+    const carried = d.material ? [] : (prev?.writable_contact_fields ?? []).filter((f) => mappedNow.has(f));
+    const writable = [...new Set([...defaults.safe, ...carried, ...p.advancedWritable.filter((f) => allowedAdvanced.has(f))])];
+    const check = checkApproval(imp.compat_report, imp.mappings, writable);
+    if (!check.ok) return back(locationId, check.errors.join('; '), 'err');
+    await q.setImportDecision(school.id, imp.id, 'approved', writable, 'school-admin');
+  }
+  const targets = await q.publishTargets(school.id, p.familyId, p.scope);
+  if (targets !== 'school_wide' && targets.length === 0) return back(locationId, 'No families or students matched, so nothing was published.', 'err');
+  let created = 0; let again = 0;
+  for (const t of targets === 'school_wide' ? [{ familyId: null, studentId: null }] : targets) {
+    const r = await q.publishAssignment(school.id, { votelFormId: form.id, version, academicYear: p.academicYear, dueDate: p.dueDate, required: p.required, familyId: t.familyId, studentId: t.studentId });
+    if (r === 'created') created++; else again++;
+  }
+  return back(locationId, `Published "${form.name}" to the Parent Portal (${created} new${again ? `, ${again} already published` : ''}).`);
 }

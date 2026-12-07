@@ -14,11 +14,12 @@ export interface ImportRow {
   id: string; votel_form_id: string; version: string; schema_hash: string; status: 'pending_review' | 'approved' | 'rejected';
   compat_report: CompatReport;
   writable_contact_fields: string[]; mappings: Record<string, string>; name: string; imported_at: string;
+  nodes: Array<Record<string, unknown> & { id: string }>;
 }
 
 export async function listImports(schoolId: string): Promise<ImportRow[]> {
   const { rows } = await query<ImportRow>(
-    `SELECT i.id, i.votel_form_id, i.version, i.schema_hash, i.status, i.compat_report, i.writable_contact_fields, i.imported_at::text,
+    `SELECT i.id, i.votel_form_id, i.version, i.schema_hash, i.status, i.compat_report, i.writable_contact_fields, i.imported_at::text, i.nodes,
             COALESCE(f.name, '(unregistered)') AS name,
             (SELECT COALESCE(jsonb_object_agg(n->>'id', n->>'contactField'), '{}'::jsonb)
                FROM jsonb_array_elements(i.nodes) n WHERE COALESCE(n->>'contactField', '') <> '') AS mappings
@@ -146,4 +147,40 @@ export async function listSubmissionFiles(schoolId: string, submissionId: string
   const { rows } = await query<{ id: string; field_key: string; original_filename: string; mime_type: string; size_bytes: number; sha256: string; uploaded_at: string }>(
     `SELECT id, field_key, original_filename, mime_type, size_bytes, sha256, uploaded_at::text FROM votel_submission_files WHERE school_id = $1 AND submission_id = $2 ORDER BY uploaded_at, id`, [schoolId, submissionId]);
   return rows.map((r) => ({ id: r.id, fieldKey: r.field_key, originalFilename: r.original_filename, mimeType: r.mime_type, sizeBytes: r.size_bytes, sha256: r.sha256, uploadedAt: r.uploaded_at }));
+}
+
+/** Newest APPROVED import of a form other than `exceptVersion` (used to detect material version changes). */
+export async function latestApprovedImport(schoolId: string, votelFormId: string, exceptVersion: string): Promise<ImportRow | null> {
+  return (await listImports(schoolId)).find((i) => i.votel_form_id === votelFormId && i.status === 'approved' && i.version !== exceptVersion) ?? null;
+}
+
+export interface TargetRow { familyId: string; studentId: string | null }
+/** Who a publish applies to. Always school-scoped. Per-student = one assignment per student (portal supports one student per assignment). */
+export async function publishTargets(schoolId: string, familyId: string | null, scope: 'family' | 'student'): Promise<TargetRow[] | 'school_wide'> {
+  if (scope === 'family') return familyId ? [{ familyId, studentId: null }] : 'school_wide';
+  const { rows } = await query<{ family_id: string; id: string }>(
+    `SELECT s.family_id, s.id FROM students s JOIN families f ON f.id = s.family_id
+      WHERE f.school_id = $1 AND ($2::uuid IS NULL OR s.family_id = $2::uuid)
+        AND EXISTS (SELECT 1 FROM parents p WHERE p.family_id = f.id AND p.school_id = $1 AND p.status = 'active')
+      ORDER BY s.family_id, s.id LIMIT 500`, [schoolId, familyId]);
+  return rows.map((r) => ({ familyId: r.family_id, studentId: r.id }));
+}
+
+/** Idempotent: an identical (form, version, family, student, year) assignment is re-published instead of duplicated. */
+export async function publishAssignment(schoolId: string, a: { votelFormId: string; version: string; academicYear: string; dueDate: string | null; required: boolean; familyId: string | null; studentId: string | null }): Promise<'created' | 'republished'> {
+  const { rows } = await query<{ id: string }>(
+    `SELECT id FROM votel_form_assignments WHERE school_id=$1 AND votel_form_id=$2 AND version=$3 AND academic_year=$4
+        AND COALESCE(family_id::text,'')=COALESCE($5::text,'') AND COALESCE(student_id::text,'')=COALESCE($6::text,'') LIMIT 1`,
+    [schoolId, a.votelFormId, a.version, a.academicYear, a.familyId, a.studentId]);
+  // A newer version replaces older published versions for the same audience/year (parents never see two copies).
+  await query(`UPDATE votel_form_assignments SET status='unpublished', updated_at=now() WHERE school_id=$1 AND votel_form_id=$2 AND version<>$3 AND academic_year=$4 AND status='published'
+                 AND COALESCE(family_id::text,'')=COALESCE($5::text,'') AND COALESCE(student_id::text,'')=COALESCE($6::text,'')`,
+    [schoolId, a.votelFormId, a.version, a.academicYear, a.familyId, a.studentId]);
+  if (rows[0]) {
+    await query(`UPDATE votel_form_assignments SET status='published', due_date=$3, required=$4, updated_at=now() WHERE id=$2 AND school_id=$1`, [schoolId, rows[0].id, a.dueDate, a.required]);
+    return 'republished';
+  }
+  await query(`INSERT INTO votel_form_assignments (school_id, votel_form_id, version, status, family_id, student_id, academic_year, due_date, required, eligibility)
+               VALUES ($1,$2,$3,'published',$4,$5,$6,$7,$8,'{}'::jsonb)`, [schoolId, a.votelFormId, a.version, a.familyId, a.studentId, a.academicYear, a.dueDate, a.required]);
+  return 'created';
 }
