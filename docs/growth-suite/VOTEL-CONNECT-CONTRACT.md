@@ -11,11 +11,11 @@ Nothing here has been exercised with a real Votel-issued token yet; the live JWK
 | `VOTEL_SSO_AUDIENCE` | `app:cjqj4Xv6a_-qMraFGEWSnA` (set) |
 | `VOTEL_SSO_JWKS_URL` | `…/cjqj4Xv6a_-qMraFGEWSnA/.well-known/jwks.json` (set; must be https and under the issuer) |
 | `VOTEL_SSO_APP_ID` | `cjqj4Xv6a_-qMraFGEWSnA` (set) |
-| `VOTEL_SSO_ALLOWED_ORIGINS` | **NOT SET — needed.** Exact https origin(s) of the Growth Suite Connect frontend that will embed the dashboard and call the exchange. No wildcards. |
-| `GROWTH_SUITE_FRAME_ANCESTORS` | must include the same origin(s) (CSP `frame-ancestors`) |
+| `VOTEL_SSO_ALLOWED_ORIGINS` | `https://app-growth-suite-connect-12072159-b4f707a6.b-cdn.net` (set on staging; the published Connect origin. Exact origin, no wildcards. Treat as a **staging test origin only** — production needs the final stable origin, ideally a Growth Suite domain) |
+| `GROWTH_SUITE_FRAME_ANCESTORS` | same origin (+ the earlier fictional test host) (set) |
 | `VOTEL_SSO_ALLOW_SERVER_TO_SERVER` | `true` only if the exchange is called from the app's backend (no `Origin` header) |
-| `VOTEL_SSO_COOKIE_MODE` | `none-partitioned` for the cross-site iframe test (default `lax`) |
-| `VOTEL_SSO_ENABLED` | `true` to switch the bridge on — **left off until origins + mappings exist** |
+| `VOTEL_SSO_COOKIE_MODE` | `none-partitioned` (set on staging for the cross-site iframe test; default `lax`) |
+| `VOTEL_SSO_ENABLED` | `true` to switch the bridge on — **intentionally NOT set.** Enable only after (a) Votel resolves the `company_members` backend-client configuration warning and (b) the company/sub mappings below are seeded and verified |
 
 Any missing/invalid value ⇒ the endpoint answers `503 {"error":"sso_unavailable"}` (fail closed); disabled ⇒ `404`.
 
@@ -75,7 +75,7 @@ Seeding is via `docs/growth-suite/votel-sso-seed.sql` (operator-run, staging). R
 - `company_id` for **Maple Test School** and **Oak Test School** (the exact strings that appear in the token's `company_ids`).
 - `sub` for each of the three fictional users (single-school, multi-school, no-school), exactly as in the token.
 - Optionally the Votel **subaccount id** for each school (used only to pre-select; never to authorize).
-- The Growth Suite Connect frontend **origin(s)** (the temporary preview origin may be used for staging tests only; production needs the final published origin).
+- (Received) Growth Suite Connect origin: `https://app-growth-suite-connect-12072159-b4f707a6.b-cdn.net`.
 Each Votel company maps to our existing fictional schools (`LOC-MAPLE` Maple Grove, `LOC-HARBOR` Harbor Light) by explicit rows: `votel_sso_company_schools` (company→school) and `votel_sso_memberships` (sub→school, role `staff` unless an administrator is deliberately granted `admin`). The `no-school` user gets no rows and must receive `403 no_school_access`.
 
 ## 4. Embedded iframe URL
@@ -99,6 +99,7 @@ The staging alias is protected with Vercel Authentication. A browser iframe with
 
 ## 6. Example for Votel's AI assistant (parent page, abbreviated)
 ```js
+// Parent page origin must be https://app-growth-suite-connect-12072159-b4f707a6.b-cdn.net (configured on our side)
 const DASH = 'https://gs-dashboards-staging-git-claud-9a3e26-clints-projects-2a091ff7.vercel.app';
 const frame = document.getElementById('gs-dash');            // <iframe src=`${DASH}/auth/votel/connect?next=/school/LOC-MAPLE`>
 window.addEventListener('message', async (ev) => {
