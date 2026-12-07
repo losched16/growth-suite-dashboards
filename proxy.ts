@@ -43,6 +43,8 @@ import { strictStaffAuth } from '@/lib/auth/strict';
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  // Isolated SSO-diagnostic deployment: no school/admin surface at all.
+  if (process.env.DIAGNOSTIC_ONLY === 'true' && !path.startsWith('/auth/votel/direct-test')) return new NextResponse(null, { status: 404 });
 
   if (path.startsWith('/school/')) {
     return guardSchool(request);

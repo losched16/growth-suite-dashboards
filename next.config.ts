@@ -21,7 +21,19 @@ if (embedDirective.rejected.length) {
 const noStore = { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate, max-age=0' };
 const csp = (value: string) => ({ key: 'Content-Security-Policy', value });
 
+// Isolated SSO-diagnostic deployment (DIAGNOSTIC_ONLY=true): every route except the diagnostic page and its verify
+// API is rewritten to a 404, so the deployment exposes no school surface even if it were reachable.
+const diagnosticOnly = process.env.DIAGNOSTIC_ONLY === 'true';
+const ALLOW = 'auth/votel/direct-test|api/auth/votel/direct-verify|_next/|favicon.ico';
+
 const nextConfig: NextConfig = {
+  async rewrites() {
+    if (!diagnosticOnly) return [];
+    return { beforeFiles: [
+      { source: '/', destination: '/__diagnostic_only_404' },
+      { source: `/:path((?!${ALLOW}).*)`, destination: '/__diagnostic_only_404' },
+    ], afterFiles: [], fallback: [] };
+  },
   async headers() {
     return [
       // School dashboards: operator data, changes as soon as operators act — never cached.
