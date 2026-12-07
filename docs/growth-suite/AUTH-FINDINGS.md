@@ -1,3 +1,15 @@
+# Update — Votel native-app SSO (documented by Votel; supersedes "signed identity UNVERIFIED")
+
+Votel documents native Web App embedded SSO: `backend.auth.identityToken()` returns an ES256 JWT (15 min) with `sub`, `email`, `email_verified` (always false), `name`, `labels`, `company_access_level`, `company_ids`, `iss`, `aud`, `exp`, `iat`, `jti`, verifiable against the app JWKS. The Growth Suite Connect app now exists (preview); live JWKS confirmed (kid `cjqj4Xv6a_-qMraFGEWSnA-v1`, ES256).
+
+**Chosen architecture:** Votel sidebar → Growth Suite Connect native app → signed identity token → `POST /api/auth/votel/exchange` → single-use handoff code → `POST /api/auth/votel/redeem` → HttpOnly school session. Standalone staff magic-link login is retained as the fallback; no persistent in-frame login was built.
+
+**Trust rules:** identity = trusted issuer + `sub` (never email; `email_verified` is always false). Authorization = explicit local `votel_sso_memberships` row AND an explicit `votel_sso_company_schools` mapping that the token's `company_ids` includes. Company ids ≠ subaccount ids ≠ school ids. `labels`/`company_access_level` never grant access or role. Role comes only from our membership row (default `staff`). Sessions are 15 min, re-authorized against the database on every verification, and end immediately on revocation or when the bridge is disabled.
+
+See `VOTEL-CONNECT-CONTRACT.md` (endpoint, handoff, postMessage, IDs needed, test script) and `votel-sso-seed.sql`. The earlier sections below are kept for history; Option A is now the implemented path, Option B was not built.
+
+---
+
 # Authentication and school context — findings and recommendation
 
 ## What was investigated

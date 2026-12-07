@@ -28,6 +28,8 @@ const nextConfig: NextConfig = {
       { source: '/school/:path*', headers: [csp(embedDirective.directive), noStore] },
       { source: '/staff', headers: [csp(embedDirective.directive)] },
       { source: '/api/auth/staff/:path*', headers: [csp(embedDirective.directive)] },
+      // Votel SSO handoff page: framed only by the configured Growth Suite origins; never cached.
+      { source: '/auth/votel/:path*', headers: [csp(embedDirective.directive), noStore] },
       // Never embeddable.
       { source: '/admin', headers: [csp(NO_FRAMING)] },
       { source: '/admin/:path*', headers: [csp(NO_FRAMING)] },

@@ -26,7 +26,11 @@ interface SchoolSessionClaims {
   ghl_location_id: string;
   user_email: string;
   user_name: string;
-  via?: 'ghl' | 'dev' | 'staff';   // audit trail — 'staff' = magic-link login (standalone schools)
+  via?: 'ghl' | 'dev' | 'staff' | 'votel';   // audit trail — 'staff' = magic-link login (standalone schools); 'votel' = native-app SSO
+  // Votel SSO only: trusted issuer + app-specific sub (the identity), and the role from OUR membership table.
+  sso_iss?: string;
+  sso_sub?: string;
+  role?: 'staff' | 'admin';
 }
 
 interface GhlMenuLinkClaims {
@@ -57,11 +61,11 @@ export async function verifyGhlMenuLinkJwt(token: string): Promise<GhlMenuLinkCl
   return payload as unknown as GhlMenuLinkClaims;
 }
 
-export async function mintSchoolSession(claims: SchoolSessionClaims): Promise<string> {
+export async function mintSchoolSession(claims: SchoolSessionClaims, ttlS: number = SCHOOL_SESSION_TTL_S): Promise<string> {
   return new SignJWT({ ...claims })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime(`${SCHOOL_SESSION_TTL_S}s`)
+    .setExpirationTime(`${ttlS}s`)
     .sign(schoolSessionSecret());
 }
 
@@ -69,7 +73,15 @@ export async function verifySchoolSession(token: string | undefined | null): Pro
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, schoolSessionSecret(), { algorithms: ['HS256'] });
-    return payload as unknown as SchoolSessionClaims;
+    const claims = payload as unknown as SchoolSessionClaims;
+    // Votel-SSO sessions are re-authorized against OUR membership tables on EVERY verification (proxy, layout and API
+    // handlers all go through here): revoking a membership or company mapping, or turning the bridge off, ends access
+    // immediately instead of at cookie expiry. Fails closed on any error.
+    if (claims.via === 'votel') {
+      const { votelSessionStillValid } = await import('./votel-sso/session');
+      if (!(await votelSessionStillValid(claims))) return null;
+    }
+    return claims;
   } catch {
     return null;
   }

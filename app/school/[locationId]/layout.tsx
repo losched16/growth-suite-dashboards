@@ -6,6 +6,7 @@ import { SESSION_COOKIE, verifySessionToken } from '@/lib/auth/operator';
 import { DashboardShell } from '@/components/DashboardShell';
 import { dashboardRegistry } from '@/lib/dashboards/registry';
 import { strictStaffAuth } from '@/lib/auth/strict';
+import { votelSsoEnabled } from '@/lib/auth/votel-sso/config';
 import { EmbeddedFrame } from '@/components/EmbeddedFrame';
 
 export const dynamic = 'force-dynamic';
@@ -69,7 +70,8 @@ export default async function SchoolLayout({
   if (school.require_staff_login || strictStaffAuth() || embedded) {
     const operatorSession = verifySessionToken(ck.get(SESSION_COOKIE)?.value);
     const authorized = operatorSession || (schoolSession && schoolSession.school_id === school.id);
-    if (!authorized) redirect('/staff');
+    // Embedded + Votel SSO on: ask the Growth Suite Connect parent for a fresh handoff instead of showing a second login.
+    if (!authorized) redirect(embedded && votelSsoEnabled() ? `/auth/votel/connect?reason=reauth&next=${encodeURIComponent(`/school/${locationId}`)}` : '/staff');
   }
   // Show the sign-out control only for staff magic-link sessions.
   const signedInAs = schoolSession?.via === 'staff' && schoolSession.school_id === school.id
