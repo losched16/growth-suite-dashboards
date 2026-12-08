@@ -109,3 +109,46 @@ test('observed report distinguishes tenant from parent tenant (never grants agen
   const r = await run(await tok()); const o = r.report.observed as Record<string, unknown>;
   assert.equal(o.parent_tenant_id_present, true); assert.equal(o.tenant_differs_from_parent, true); assert.equal(o.sub_equals_user_id, true);
 });
+
+// ---- Secret-encoding discovery, reason taxonomy, transport integrity (diagnostic) ----
+const rawKey = Buffer.from('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'hex'); // 32 random-ish bytes (fictional)
+async function tokWithKey(key: Uint8Array) {
+  return new SignJWT({ iss: ORIGIN, aud: 'aud-fictional', sub: 'u-1', tenant_id: 't-maple', user_id: 'u-1', user_role: 'admin', item_id: 'item-1', impersonating: false, iat: NOW, exp: NOW + 600, jti: `e-${++n}` })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' }).sign(key);
+}
+const auto = (secret: string) => cfg({ VOTEL_MENU_SSO_SECRET: secret, VOTEL_MENU_SSO_SECRET_ENCODING: 'auto' });
+
+for (const [name, text] of [['hex', rawKey.toString('hex')], ['base64', rawKey.toString('base64')], ['base64url', rawKey.toString('base64url')]] as const) {
+  test(`auto mode: secret stored as ${name} text, signed with the decoded bytes, verifies`, async () => {
+    const r = await run(await tokWithKey(rawKey), { c: auto(text) });
+    assert.equal(r.report.verified_signature, true); assert.ok(r.report.secret_encoding);
+  });
+}
+test('auto mode: utf8 text secret, surrounding whitespace/newline and a word prefix are tolerated', async () => {
+  const plain = 'Zk3-fictional-utf8-secret-abcdefghijklmnop';
+  const t = await tokWithKey(new TextEncoder().encode(plain));
+  assert.equal((await run(t, { c: auto(plain + '\n') })).report.verified_signature, true, 'trailing newline');
+  assert.equal((await run(t, { c: auto('  ' + plain + ' ') })).report.verified_signature, true, 'padded');
+  assert.equal((await run(t, { c: auto('whsec_' + plain) })).report.verified_signature, true, 'prefixed');
+});
+test('pinned encoding is strict: wrong pinned encoding does not verify', async () => {
+  const r = await run(await tokWithKey(rawKey), { c: cfg({ VOTEL_MENU_SSO_SECRET: rawKey.toString('hex'), VOTEL_MENU_SSO_SECRET_ENCODING: 'utf8' }) });
+  assert.equal(r.status, 401); assert.equal(r.report.reason, 'invalid_signature');
+});
+test('reason taxonomy: pure mismatch => invalid_signature with mismatch counts; malformed => not invalid_signature', async () => {
+  const bad = await run(await tok({}, { secret: 'different-secret-value-xxxxxxxxxxxxxxxxx' }), { c: auto(SECRET) });
+  assert.equal(bad.report.reason, 'invalid_signature'); assert.ok((bad.report.checks as Record<string, unknown>).signature_mismatches);
+  const s = JSON.stringify(bad); assert.ok(!s.includes(SECRET));
+  const junk = await run('not.a.jwt!!');
+  assert.notEqual(junk.report.reason, 'invalid_signature'); assert.ok(junk.status >= 400 && junk.status < 500);
+});
+test('transport integrity: client fingerprint/length compared with the received token', async () => {
+  const t = await tok();
+  const { createHash } = await import('node:crypto');
+  const fp = createHash('sha256').update(t).digest('hex').slice(0, 12);
+  const ok = await verifyMenuSso({ config: cfg(), store: new Store(), token: t, messageOrigin: ORIGIN, ip: '2.2.2.2', nowS: NOW, clientTokenFp: fp, clientTokenLength: t.length });
+  assert.equal(JSON.stringify(ok.report).includes('"intact":true'), true);
+  const bad = await verifyMenuSso({ config: cfg(), store: new Store(), token: t, messageOrigin: ORIGIN, ip: '3.3.3.3', nowS: NOW, clientTokenFp: 'deadbeef0000', clientTokenLength: t.length + 1 });
+  assert.equal(JSON.stringify(bad.report).includes('"intact":false'), true);
+  assert.ok(!JSON.stringify(ok.report).includes(t));
+});

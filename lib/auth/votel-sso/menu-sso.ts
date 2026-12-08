@@ -64,6 +64,35 @@ const keyBytes = (s: string, enc: SecretEncoding): Uint8Array | null => {
   } catch { return null; }
 };
 
+export interface Candidate { name: string; bytes: Uint8Array }
+/**
+ * Key candidates for the configured secret. PINNED mode: exactly the one configured encoding, secret used verbatim.
+ * 'auto' (diagnostic discovery only): every common encoding of the secret as pasted, of the whitespace-trimmed secret, and of
+ * the trimmed secret with a leading "word_" prefix removed. Which candidate verifies is reported so ONE can be pinned.
+ */
+export function secretCandidates(secret: string, encoding: SecretEncoding | 'auto'): Candidate[] {
+  const transforms: Array<[string, string]> = encoding === 'auto'
+    ? [['as-is', secret], ['trimmed', secret.trim()], ['unprefixed', secret.trim().replace(/^[A-Za-z0-9]{1,12}_/, '')]]
+    : [['as-is', secret]];
+  const encs: SecretEncoding[] = encoding === 'auto' ? ['utf8', 'base64', 'base64url', 'hex'] : [encoding];
+  const out: Candidate[] = []; const seen = new Set<string>();
+  for (const [tn, tv] of transforms) for (const e of encs) {
+    if (!tv) continue;
+    const b = keyBytes(tv, e); if (!b) continue;
+    const id = Buffer.from(b).toString('hex'); if (seen.has(id)) continue; seen.add(id);
+    out.push({ name: tn === 'as-is' ? e : `${tn}+${e}`, bytes: b });
+  }
+  return out;
+}
+
+/** Non-secret facts about the configured secret (length, edge whitespace, character class). Never the value or a hash of it. */
+export function secretShape(secret: string) {
+  const t = secret.trim();
+  const charset = /^[0-9a-fA-F]+$/.test(t) ? 'hex' : /^[A-Za-z0-9+/]+={0,2}$/.test(t) ? 'base64' : /^[A-Za-z0-9_-]+={0,2}$/.test(t) ? 'base64url' : /^[\x21-\x7e]+$/.test(t) ? 'printable-ascii' : 'other';
+  const pm = /^[A-Za-z0-9]{1,12}_/.exec(t);
+  return { length: secret.length, edge_whitespace: secret !== t, charset, has_word_prefix: !!pm, prefix_length: pm ? pm[0].length : 0, has_quotes: /^["'].*["']$/.test(t) };
+}
+
 /** Redacted description of a value: shape, length and a short non-reversible fingerprint (never the value). */
 export function redact(v: unknown) {
   if (typeof v !== 'string') return { type: typeof v, present: v !== undefined && v !== null };
@@ -82,15 +111,33 @@ export interface MenuReport {
   verified_for_access: boolean;       // true only when EVERY binding is configured and matches. Phase 1 never grants access anyway.
   access_granted: false;
   reason?: string;
-  secret_encoding?: SecretEncoding;
+  secret_encoding?: string;           // which key candidate verified (e.g. utf8, trimmed+base64)
   checks: Record<string, St | string | number | boolean | string[] | null>;
   observed?: Record<string, unknown>; // redacted
+  transport?: Record<string, unknown>;   // token length/fingerprint only (never the token)
+  attempts?: Array<{ candidate: string; key_bytes: number; outcome: string }>;
+  unverified?: Record<string, unknown>;  // structure of an UNVERIFIED token; informational only, never trusted
+  secret_info?: Record<string, unknown>; // only when VOTEL_MENU_SSO_VERBOSE=true
+  build?: Record<string, unknown>;
 }
 export interface VerifyResult { status: number; report: MenuReport }
 
 const fail = (status: number, reason: string, extra: Partial<MenuReport> = {}): VerifyResult => ({ status, report: { verified_signature: false, verified_for_access: false, access_granted: false, reason, checks: {}, ...extra } });
 
-export async function verifyMenuSso(i: { config: MenuSsoConfig; store: ReplayStore; token: unknown; messageOrigin: string | null; ip: string | null; nowS?: number }): Promise<VerifyResult> {
+/** Structure of a token whose signature has NOT been verified: header fields and claim NAMES only, no values. Informational. */
+function unverifiedShape(t: string, c: MenuSsoConfig) {
+  const dec = (x: string) => { try { return JSON.parse(Buffer.from(x, 'base64url').toString('utf8')) as Record<string, unknown>; } catch { return null; } };
+  const [h, p, sg] = t.split('.'); const hh = dec(h); const pp = dec(p);
+  return {
+    header: hh ? { alg: typeof hh.alg === 'string' ? hh.alg : typeof hh.alg, typ: typeof hh.typ === 'string' && /^[A-Za-z+/.-]{1,16}$/.test(hh.typ) ? hh.typ : typeof hh.typ, kid_present: 'kid' in hh } : 'not_json',
+    signature_bytes: Buffer.from(sg ?? '', 'base64url').length,
+    payload_claim_names: pp ? Object.keys(pp).sort() : 'not_json',
+    iss_matches_expected: pp ? pp.iss === c.issuer : null,
+    exp_minus_iat_s: pp && typeof pp.exp === 'number' && typeof pp.iat === 'number' ? pp.exp - pp.iat : null,
+  };
+}
+
+export async function verifyMenuSso(i: { config: MenuSsoConfig; store: ReplayStore; token: unknown; messageOrigin: string | null; ip: string | null; nowS?: number; clientTokenFp?: string | null; clientTokenLength?: number | null; verbose?: boolean; build?: { deployment?: string | null; commit?: string | null; env?: string | null } }): Promise<VerifyResult> {
   const { config: c, store } = i; const now = i.nowS ?? Math.floor(Date.now() / 1000);
   if (i.messageOrigin !== c.parentOrigin) { await store.record({ outcome: 'reject:origin', ip: i.ip }); return fail(403, 'untrusted_parent_origin'); }
   if (i.ip && (await store.count({ ip: i.ip }, LIMITS.windowS)) >= LIMITS.ipPer10Min) return fail(429, 'rate_limited');
@@ -98,15 +145,31 @@ export async function verifyMenuSso(i: { config: MenuSsoConfig; store: ReplaySto
   const t = i.token;
   if (typeof t !== 'string' || t.length < 20 || t.length > 8192 || t.split('.').length !== 3) { await store.record({ outcome: 'reject:malformed', ip: i.ip }); return fail(400, 'malformed_token'); }
 
-  // Signature: HS256 only. In 'auto' (diagnostic) mode report which secret encoding verifies; pin one afterwards.
-  const encs: SecretEncoding[] = c.encoding === 'auto' ? ['utf8', 'base64', 'base64url', 'hex'] : [c.encoding];
-  let payloadBytes: Uint8Array | null = null; let header: Record<string, unknown> | null = null; let usedEnc: SecretEncoding | undefined;
-  for (const e of encs) {
-    const k = keyBytes(c.secret, e); if (!k) continue;
-    try { const r = await compactVerify(t, k, { algorithms: ['HS256'] }); payloadBytes = r.payload; header = r.protectedHeader as Record<string, unknown>; usedEnc = e; break; }
-    catch (err) { if (err instanceof errors.JOSEAlgNotAllowed) { await store.record({ outcome: 'reject:alg', ip: i.ip }); return fail(401, 'algorithm_not_allowed'); } }
+  const tokenFp = sha(t).slice(0, 12);
+  const transport = { token_length: t.length, token_fp: tokenFp, segment_lengths: t.split('.').map((x) => x.length) } as Record<string, unknown>;
+  if (typeof i.clientTokenFp === 'string') { transport.client_fp = i.clientTokenFp; transport.client_length = i.clientTokenLength ?? null; transport.intact = i.clientTokenFp === tokenFp && i.clientTokenLength === t.length; }
+  const verbose = i.verbose === true;
+  const build = { deployment: i.build?.deployment ?? null, commit: i.build?.commit ?? null, env: i.build?.env ?? null };
+
+  // Signature: HS256 only, against the pinned key (or, in diagnostic 'auto' mode, each plausible encoding of the same secret).
+  const cands = secretCandidates(c.secret, c.encoding);
+  const attempts: NonNullable<MenuReport['attempts']> = [];
+  let payloadBytes: Uint8Array | null = null; let header: Record<string, unknown> | null = null; let usedEnc: string | undefined;
+  for (const cand of cands) {
+    try { const r = await compactVerify(t, cand.bytes, { algorithms: ['HS256'] }); payloadBytes = r.payload; header = r.protectedHeader as Record<string, unknown>; usedEnc = cand.name; attempts.push({ candidate: cand.name, key_bytes: cand.bytes.length, outcome: 'verified' }); break; }
+    catch (err) {
+      if (err instanceof errors.JOSEAlgNotAllowed) { await store.record({ outcome: 'reject:alg', ip: i.ip }); return fail(401, 'algorithm_not_allowed', { transport, unverified: unverifiedShape(t, c), build }); }
+      attempts.push({ candidate: cand.name, key_bytes: cand.bytes.length, outcome: err instanceof errors.JWSSignatureVerificationFailed ? 'signature_mismatch' : `error:${(err as { code?: string }).code ?? 'unknown'}` });
+    }
   }
-  if (!payloadBytes || !header) { await store.record({ outcome: 'reject:signature', ip: i.ip }); return fail(401, 'invalid_signature'); }
+  if (!payloadBytes || !header) {
+    // Distinguish a genuine cryptographic mismatch from any other failure instead of folding everything into invalid_signature.
+    const mism = attempts.filter((a) => a.outcome === 'signature_mismatch').length;
+    const other = attempts.filter((a) => a.outcome !== 'signature_mismatch');
+    const reason = cands.length === 0 ? 'secret_unusable' : other.length ? 'verification_error' : 'invalid_signature';
+    await store.record({ outcome: `reject:${reason}`, ip: i.ip });
+    return fail(401, reason, { transport, attempts, unverified: unverifiedShape(t, c), build, ...(verbose ? { secret_info: secretShape(c.secret) } : {}), checks: { candidates_tried: cands.length, signature_mismatches: mism, other_errors: other.length } });
+  }
 
   let p: Record<string, unknown>;
   try { p = JSON.parse(new TextDecoder().decode(payloadBytes)); if (!p || typeof p !== 'object' || Array.isArray(p)) throw 0; } catch { return fail(401, 'invalid_payload'); }
@@ -135,20 +198,20 @@ export async function verifyMenuSso(i: { config: MenuSsoConfig; store: ReplaySto
     locale: typeof p.locale === 'string' && /^[A-Za-z_-]{2,12}$/.test(p.locale) ? p.locale : redact(p.locale), impersonating: typeof p.impersonating,
   };
   const hard = missing.length === 0 && numOk && checks.issuer === 'pass' && checks.expiry === 'pass' && checks.issued_at === 'pass' && checks.lifetime_within_max === true && checks.impersonating === 'pass';
-  if (!hard) { await store.record({ outcome: 'reject:claims', ip: i.ip }); return { status: 401, report: { verified_signature: true, verified_for_access: false, access_granted: false, reason: 'claims_rejected', secret_encoding: usedEnc, checks, observed } }; }
+  if (!hard) { await store.record({ outcome: 'reject:claims', ip: i.ip }); return { status: 401, report: { verified_signature: true, verified_for_access: false, access_granted: false, reason: 'claims_rejected', secret_encoding: usedEnc, checks, observed, transport, build } }; }
 
   const subHash = sha(`${c.issuer}\n${p.user_id}`).slice(0, 32);
   if ((await store.count({ subHash }, LIMITS.windowS)) >= LIMITS.subPer10Min) return fail(429, 'rate_limited');
   // Atomic replay protection — only for tokens whose signature and base claims are valid, so garbage cannot fill the table.
   const fresh = await store.claim(`menu-sso:${c.issuer}`, p.jti as string, exp);
   checks.jti = fresh ? 'fresh' : 'replay';
-  if (!fresh) { await store.record({ outcome: 'reject:replay', subHash, ip: i.ip }); return { status: 401, report: { verified_signature: true, verified_for_access: false, access_granted: false, reason: 'replayed_token', secret_encoding: usedEnc, checks, observed } }; }
+  if (!fresh) { await store.record({ outcome: 'reject:replay', subHash, ip: i.ip }); return { status: 401, report: { verified_signature: true, verified_for_access: false, access_granted: false, reason: 'replayed_token', secret_encoding: usedEnc, checks, observed, transport, build } }; }
 
   const bound = checks.audience === 'pass' && checks.item_binding === 'pass' && checks.role === 'pass';
   const mismatch = checks.audience === 'fail' || checks.item_binding === 'fail' || checks.role === 'fail';
   await store.record({ outcome: bound ? 'verified' : mismatch ? 'reject:binding' : 'verified_unbound', subHash, ip: i.ip });
   return { status: mismatch ? 401 : 200, report: {
     verified_signature: true, verified_for_access: bound, access_granted: false, secret_encoding: usedEnc,
-    reason: mismatch ? 'binding_mismatch' : bound ? undefined : 'bindings_not_configured', checks, observed,
+    reason: mismatch ? 'binding_mismatch' : bound ? undefined : 'bindings_not_configured', checks, observed, transport, build,
   } };
 }

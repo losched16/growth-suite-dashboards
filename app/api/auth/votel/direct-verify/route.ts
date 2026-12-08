@@ -9,6 +9,17 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const out = (status: number, body: unknown) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
+// GET: build/config status for diagnosing deployment, scope and alias questions WITHOUT a token. Public-safe booleans only.
+export async function GET() {
+  if (!menuSsoDiagnosticEnabled()) return new NextResponse(null, { status: 404 });
+  const cfg = loadMenuSsoConfig();
+  return out(200, {
+    build: { deployment: process.env.VERCEL_DEPLOYMENT_ID ?? null, commit: (process.env.VERCEL_GIT_COMMIT_SHA ?? '').slice(0, 7) || null, env: process.env.VERCEL_ENV ?? null },
+    configured: cfg.ok ? { secret: true, encoding_mode: cfg.config.encoding, parent_origin: cfg.config.parentOrigin, issuer_expected: cfg.config.issuer, audience: !!cfg.config.audience, item_id: !!cfg.config.itemId, roles: cfg.config.roles.length } : { error: cfg.reason },
+    verbose: process.env.VOTEL_MENU_SSO_VERBOSE === 'true',
+  });
+}
+
 export async function POST(request: NextRequest) {
   if (!menuSsoDiagnosticEnabled()) return new NextResponse(null, { status: 404 });
   const cfg = loadMenuSsoConfig();
@@ -19,6 +30,12 @@ export async function POST(request: NextRequest) {
   let body: Record<string, unknown> = {}; try { body = await request.json(); } catch { /* empty */ }
   const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? null;
   const ip = (request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || null;
-  const r = await verifyMenuSso({ config: cfg.config, store: pgMenuStore, token, messageOrigin: typeof body.message_origin === 'string' ? body.message_origin : null, ip });
+  const r = await verifyMenuSso({
+    config: cfg.config, store: pgMenuStore, token, messageOrigin: typeof body.message_origin === 'string' ? body.message_origin : null, ip,
+    clientTokenFp: typeof body.client_token_fp === 'string' ? body.client_token_fp.slice(0, 16) : null,
+    clientTokenLength: typeof body.client_token_length === 'number' ? body.client_token_length : null,
+    verbose: process.env.VOTEL_MENU_SSO_VERBOSE === 'true',
+    build: { deployment: process.env.VERCEL_DEPLOYMENT_ID ?? null, commit: (process.env.VERCEL_GIT_COMMIT_SHA ?? '').slice(0, 7) || null, env: process.env.VERCEL_ENV ?? null },
+  });
   return out(r.status, r.report);
 }

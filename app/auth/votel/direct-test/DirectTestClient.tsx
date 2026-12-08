@@ -18,7 +18,10 @@ export function DirectTestClient({ parentOrigin }: { parentOrigin: string | null
       setStatus('verifying…');
       let token: string | null = d.token;
       try {
-        const r = await fetch('/api/auth/votel/direct-verify', { method: 'POST', credentials: 'omit', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message_origin: ev.origin }) });
+        // Integrity probe: length + SHA-256 prefix of exactly what arrived from the parent (the token itself is never shown or stored).
+        const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const fp = Array.from(new Uint8Array(dig)).map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 12);
+        const r = await fetch('/api/auth/votel/direct-verify', { method: 'POST', credentials: 'omit', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message_origin: ev.origin, client_token_fp: fp, client_token_length: token.length }) });
         setReport({ http_status: r.status, ...(await r.json().catch(() => ({ reason: 'non_json_response' }))) });
         setStatus('done');
       } catch { setStatus('network error'); }
