@@ -17,7 +17,8 @@ export interface MenuSsoConfig {
   parentOrigin: string;           // exact trusted parent origin, e.g. https://app.votel.ai
   issuer: string;                 // expected iss (observed to equal the parent origin)
   audience: string | null;        // expected aud — unknown until proven; null => reported, not verified
-  itemId: string | null;          // expected menu item_id — null => reported, not verified
+  itemId: string | null;          // expected menu item_id (trusted Votel config) — null => reported, not verified
+  itemIdFp: string | null;        // PROVISIONAL: sha256-12 of the item_id observed in a real launch; used only when itemId is null
   roles: string[];                // supported user_role values; empty => reported, not verified (fail closed)
   maxLifetimeS: number;
   allowImpersonation: boolean;    // default false
@@ -43,7 +44,7 @@ export function loadMenuSsoConfig(env: Env = process.env): MenuCfgResult {
   const opt = (v: string | undefined) => (v && v.trim() ? v.trim() : null);
   return { ok: true, config: {
     secret, encoding: enc, parentOrigin: parent.origin, issuer: opt(env.VOTEL_MENU_SSO_ISSUER) ?? parent.origin,
-    audience: opt(env.VOTEL_MENU_SSO_AUDIENCE), itemId: opt(env.VOTEL_MENU_SSO_ITEM_ID),
+    audience: opt(env.VOTEL_MENU_SSO_AUDIENCE), itemId: opt(env.VOTEL_MENU_SSO_ITEM_ID), itemIdFp: opt(env.VOTEL_MENU_SSO_ITEM_ID_FP)?.toLowerCase() ?? null,
     roles: (env.VOTEL_MENU_SSO_ROLES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     maxLifetimeS: life, allowImpersonation: env.VOTEL_MENU_SSO_ALLOW_IMPERSONATION === 'true',
   } };
@@ -181,7 +182,10 @@ export async function verifyMenuSso(i: { config: MenuSsoConfig; store: ReplaySto
   checks.header_alg = String(header.alg); checks.header_has_kid = 'kid' in header;
   checks.issuer = p.iss === c.issuer ? 'pass' : 'fail';
   checks.audience = c.audience === null ? 'not_configured' : p.aud === c.audience ? 'pass' : 'fail';
-  checks.item_binding = c.itemId === null ? 'not_configured' : p.item_id === c.itemId ? 'pass' : 'fail';
+  checks.item_binding = c.itemId !== null ? (p.item_id === c.itemId ? 'pass' : 'fail')
+    : c.itemIdFp !== null ? (typeof p.item_id === 'string' && fingerprintOf(p.item_id) === c.itemIdFp ? 'pass' : 'fail')
+    : 'not_configured';
+  checks.item_binding_source = c.itemId !== null ? 'configured_id' : c.itemIdFp !== null ? 'provisional_fingerprint' : 'none';
   const exp = typeof p.exp === 'number' ? p.exp : 0; const iat = typeof p.iat === 'number' ? p.iat : 0;
   checks.expiry = numOk && now <= exp + 5 ? 'pass' : 'fail';
   checks.issued_at = numOk && iat <= now + 60 ? 'pass' : 'fail';

@@ -15,7 +15,7 @@ export async function GET() {
   const cfg = loadMenuSsoConfig();
   return out(200, {
     build: { deployment: process.env.VERCEL_DEPLOYMENT_ID ?? null, commit: (process.env.VERCEL_GIT_COMMIT_SHA ?? '').slice(0, 7) || null, env: process.env.VERCEL_ENV ?? null },
-    configured: cfg.ok ? { secret: true, encoding_mode: cfg.config.encoding, parent_origin: cfg.config.parentOrigin, issuer_expected: cfg.config.issuer, audience: !!cfg.config.audience, item_id: !!cfg.config.itemId, roles: cfg.config.roles.length } : { error: cfg.reason },
+    configured: cfg.ok ? { secret: true, encoding_mode: cfg.config.encoding, parent_origin: cfg.config.parentOrigin, issuer_expected: cfg.config.issuer, audience: !!cfg.config.audience, item_id: !!cfg.config.itemId, item_fingerprint_pinned: !!cfg.config.itemIdFp, roles: cfg.config.roles.length } : { error: cfg.reason },
     verbose: process.env.VOTEL_MENU_SSO_VERBOSE === 'true',
   });
 }

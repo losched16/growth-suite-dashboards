@@ -152,3 +152,14 @@ test('transport integrity: client fingerprint/length compared with the received 
   assert.equal(JSON.stringify(bad.report).includes('"intact":false'), true);
   assert.ok(!JSON.stringify(ok.report).includes(t));
 });
+
+test('item binding: provisional fingerprint passes only for the same item_id; exact id preferred', async () => {
+  const c = cfg({ VOTEL_MENU_SSO_ITEM_ID: '', VOTEL_MENU_SSO_ITEM_ID_FP: fingerprintOf('item-1') });
+  const ok = await run(await tok(), { c }); assert.equal(ok.report.checks.item_binding, 'pass'); assert.equal(ok.report.checks.item_binding_source, 'provisional_fingerprint');
+  const bad = await run(await tok({ item_id: 'item-9' }), { c }); assert.equal(bad.report.checks.item_binding, 'fail'); assert.equal(bad.report.verified_for_access, false);
+});
+test('audience is the exact normalised origin of the embedded app (no trailing slash/path)', async () => {
+  const c = cfg({ VOTEL_MENU_SSO_AUDIENCE: 'https://gs-sso-diagnostic.vercel.app' });
+  assert.equal((await run(await tok({ aud: 'https://gs-sso-diagnostic.vercel.app' }), { c })).report.checks.audience, 'pass');
+  assert.equal((await run(await tok({ aud: 'https://gs-sso-diagnostic.vercel.app/' }), { c })).report.checks.audience, 'fail');
+});
