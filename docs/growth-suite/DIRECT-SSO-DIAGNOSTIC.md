@@ -73,3 +73,20 @@ Page posts the token to a same-origin `POST /api/auth/votel/direct-exchange` (Au
 
 ## 10. Recommended implementation once verification passes
 Reuse the already-built pieces (replay store, rate limits, handoff-code/redeem, live membership re-check, embedded layout) with this module as the verifier and the two tables in §8 as the authority; add the sub-account-switch test from §5; ship behind `VOTEL_MENU_SSO_ENABLED` in staging first; production only after an owner-approved origin/domain and secret rotation procedure.
+
+## Investigation: first live result `401 invalid_signature` (2026-12-08)
+
+**Findings (no secret or token values recorded here)**
+1. **Env scope** — `VOTEL_MENU_SSO_SECRET` is set for production + preview on `gs-sso-diagnostic` (correct). It was edited and redeployed ~52 s later.
+2. **Stale alias (probable cause of the first failure)** — the URL originally handed out,
+   `gs-sso-diagnostic-clints-projects-2a091ff7.vercel.app`, had been manually pointed at the *placeholder-secret* build.
+   The redeploy with the real secret was served on `gs-sso-diagnostic.vercel.app` (+ branch alias), not on that manual alias.
+   **Use the canonical URL `https://gs-sso-diagnostic.vercel.app/auth/votel/direct-test`.**
+   `GET /api/auth/votel/direct-verify` now returns deployment id, commit, env and non-secret config booleans so the live build can be confirmed without a token.
+3. **Error classification** — the old verifier reported every non-algorithm error as `invalid_signature`. Reasons are now distinct:
+   `invalid_signature` (every key candidate produced a pure HMAC mismatch), `verification_error` (a non-mismatch jose error), `secret_unusable` (no key could be derived), plus the earlier claim/binding reasons.
+4. **Encodings** — pinned modes `utf8|hex|base64|base64url`; `auto` tries as-is / trimmed / word-prefix-stripped (`whsec_…`) × utf8/base64/base64url/hex, de-duplicated by bytes. Covered by unit tests.
+5. **Transport integrity** — the iframe sends length + SHA-256(12) of the token exactly as received; the server compares with what arrived (`transport.intact`).
+6. **Verbose mode** (`VOTEL_MENU_SSO_VERBOSE=true`, temporary) adds the secret's *shape only* (length, whitespace, charset, prefix) and unverified token shape (alg, kid present, claim names, exp−iat). Remove the variable when finished.
+
+**Needed from Votel**: exact secret format/encoding (raw text vs base64/hex, any prefix), confirmation the secret belongs to this menu item and was not rotated, the token length + first 12 hex of SHA-256 as Votel sends it, the `aud` value, `item_id`/`tenant_id` semantics, and the role value list.
