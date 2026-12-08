@@ -190,6 +190,14 @@ async function guardSchool(request: NextRequest) {
           return passThroughWithChrome(request);
         }
         const url = request.nextUrl.clone();
+        // Direct Votel sidebar SSO (staging only): embedded requests without a session go to the SSO launcher, which asks the
+        // Growth Suite parent for its signed token. Everything else keeps the standalone staff login.
+        if (process.env.VOTEL_DIRECT_SSO_ENABLED === 'true' && process.env.GS_ENVIRONMENT === 'staging' && request.nextUrl.searchParams.get('chrome') === 'embed') {
+          const next = request.nextUrl.pathname + request.nextUrl.search;
+          url.pathname = '/auth/votel/launch';
+          url.search = `?next=${encodeURIComponent(next)}`;
+          return NextResponse.redirect(url, 303);
+        }
         url.pathname = '/staff';
         url.search = '';
         return NextResponse.redirect(url, 303);

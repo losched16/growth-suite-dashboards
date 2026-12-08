@@ -89,3 +89,12 @@ create table if not exists votel_authz_audit (
   tenant_fp       text, user_fp text, school_id text,
   decision        text not null, reason text not null, snapshot_age_s int, sensitive boolean not null default false
 );
+
+-- Applied to staging with RLS enabled; the application connects with the table-owner role, anon/authenticated roles get nothing.
+alter table votel_integration enable row level security;
+alter table votel_integration_secret enable row level security;
+alter table votel_tenant_school enable row level security;
+alter table votel_staff_identity enable row level security;
+alter table votel_local_feature_grant enable row level security;
+alter table votel_direct_session enable row level security;
+alter table votel_authz_audit enable row level security;

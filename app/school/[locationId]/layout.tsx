@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { headers, cookies } from 'next/headers';
 import { loadSchoolByLocationId, listSchoolDashboards } from '@/lib/dashboards/loader';
 import { SCHOOL_SESSION_COOKIE, verifySchoolSession } from '@/lib/auth/school';
+import { directSsoEnabled } from '@/lib/auth/votel-sso/direct-runtime';
 import { SESSION_COOKIE, verifySessionToken } from '@/lib/auth/operator';
 import { DashboardShell } from '@/components/DashboardShell';
 import { dashboardRegistry } from '@/lib/dashboards/registry';
@@ -71,7 +72,7 @@ export default async function SchoolLayout({
     const operatorSession = verifySessionToken(ck.get(SESSION_COOKIE)?.value);
     const authorized = operatorSession || (schoolSession && schoolSession.school_id === school.id);
     // Embedded + Votel SSO on: ask the Growth Suite Connect parent for a fresh handoff instead of showing a second login.
-    if (!authorized) redirect(embedded && votelSsoEnabled() ? `/auth/votel/connect?reason=reauth&next=${encodeURIComponent(`/school/${locationId}`)}` : '/staff');
+    if (!authorized) redirect(embedded && directSsoEnabled() ? `/auth/votel/launch?next=${encodeURIComponent(`/school/${locationId}/votel-forms?chrome=embed`)}` : embedded && votelSsoEnabled() ? `/auth/votel/connect?reason=reauth&next=${encodeURIComponent(`/school/${locationId}`)}` : '/staff');
   }
   // Show the sign-out control only for staff magic-link sessions.
   const signedInAs = schoolSession?.via === 'staff' && schoolSession.school_id === school.id

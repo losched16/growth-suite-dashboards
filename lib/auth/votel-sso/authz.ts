@@ -143,8 +143,10 @@ export async function authorizeStaff(a: {
   for (const rule of FEATURE_RULES) {
     if (!i.allowedFeatures.includes(rule.feature)) continue;
     if (a.requireSensitiveLive && rule.sensitive && (s.source !== 'live' || a.nowS - s.checkedAtS > LIMITS_AUTHZ.maxLiveAgeSensitiveS)) continue;
-    const ok = rule.source === 'local' ? local.has(rule.feature)
-      : !!s.permissions && (rule.votelPermissions ?? []).length > 0 && (rule.votelPermissions ?? []).every((p) => s.permissions![p] === true);
+    // An explicit, audited local grant (admin-created, per tenant+user+school+feature) always satisfies a feature for ACTIVE Votel staff;
+    // otherwise Votel-sourced features require every mapped Votel permission to be exactly true (unknown/missing => false).
+    const viaVotel = rule.source === 'votel' && !!s.permissions && (rule.votelPermissions ?? []).length > 0 && (rule.votelPermissions ?? []).every((p) => s.permissions![p] === true);
+    const ok = local.has(rule.feature) || viaVotel;
     if (ok) caps.push(rule.feature);
   }
   if (caps.length === 0) return { allow: false, reason: 'no_capabilities' };

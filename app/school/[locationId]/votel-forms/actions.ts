@@ -5,23 +5,32 @@
 // locationId on the route (never from a form field), (3) validates input server-side.
 
 import { notFound, redirect } from 'next/navigation';
+import { cookies } from 'next/headers';
+import { SCHOOL_SESSION_COOKIE, verifySchoolSession, sessionHasFeature } from '@/lib/auth/school';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
 import { votelAdminEnabled, checkApproval, parseAssignment, writableCandidates, parsePublish, defaultWritableFields, diffFormVersions, explainIssue } from '@/lib/votel/admin';
 import { createReadOnlyVotelClient } from '@/lib/votel/admin-server';
 import { adaptVotelForm } from '@/lib/votel/form-adapter';
 import * as q from '@/lib/votel/admin-queries';
 
-async function guard(locationId: string) {
+// Every action is feature-gated for direct-Votel sessions: viewing/registering needs school.forms.view; anything that publishes,
+// assigns, resolves conflicts or retries syncs is SENSITIVE and needs school.forms.publish with a fresh live Votel verification.
+async function guard(locationId: string, sensitive = true) {
   if (!votelAdminEnabled()) notFound();
   const school = await loadSchoolByLocationId(locationId);
   if (!school) notFound();
+  const ss = await verifySchoolSession((await cookies()).get(SCHOOL_SESSION_COOKIE)?.value);
+  if (ss?.via === 'votel-direct') {
+    const ok = ss.school_id === school.id && await sessionHasFeature(ss, sensitive ? 'school.forms.publish' : 'school.forms.view', { sensitive });
+    if (!ok) notFound();
+  }
   return school;
 }
 const back = (locationId: string, msg: string, kind: 'msg' | 'err' = 'msg') =>
   redirect(`/school/${encodeURIComponent(locationId)}/votel-forms?${kind}=${encodeURIComponent(msg)}`);
 
 export async function registerFormAction(locationId: string, formData: FormData) {
-  const school = await guard(locationId);
+  const school = await guard(locationId, false);
   const votelFormId = String(formData.get('votel_form_id') ?? '');
   // Re-fetch from Votel by id: the browser's copy of the form is never trusted.
   let form;

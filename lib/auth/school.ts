@@ -26,11 +26,14 @@ interface SchoolSessionClaims {
   ghl_location_id: string;
   user_email: string;
   user_name: string;
-  via?: 'ghl' | 'dev' | 'staff' | 'votel';   // audit trail — 'staff' = magic-link login (standalone schools); 'votel' = native-app SSO
+  via?: 'ghl' | 'dev' | 'staff' | 'votel' | 'votel-direct';   // audit trail — 'staff' = magic-link login (standalone schools); 'votel' = native-app SSO
   // Votel SSO only: trusted issuer + app-specific sub (the identity), and the role from OUR membership table.
   sso_iss?: string;
   sso_sub?: string;
   role?: 'staff' | 'admin';
+  // Direct Votel sidebar SSO only: opaque session id (server-side record is authoritative) and the live-computed feature capabilities.
+  dsid?: string;
+  caps?: string[];
 }
 
 interface GhlMenuLinkClaims {
@@ -80,6 +83,13 @@ export async function verifySchoolSession(token: string | undefined | null): Pro
     if (claims.via === 'votel') {
       const { votelSessionStillValid } = await import('./votel-sso/session');
       if (!(await votelSessionStillValid(claims))) return null;
+    }
+    // Direct Votel SSO sessions: server-side record + periodic LIVE Votel staff verification on every verification; fail closed.
+    if (claims.via === 'votel-direct') {
+      const { directSessionCheck } = await import('./votel-sso/direct-runtime');
+      const r = await directSessionCheck(claims);
+      if (!r.ok) return null;
+      claims.caps = r.caps;
     }
     return claims;
   } catch {
@@ -132,4 +142,14 @@ export async function auditDevBypass(opts: {
   } catch {
     // swallow; audit failure must not block auth in dev
   }
+}
+
+/** Feature-level gate. Sessions from other auth paths are unchanged (return true). Direct-Votel sessions need the capability,
+ *  and sensitive features additionally need a fresh live Votel verification inside this request. Fails closed. */
+export async function sessionHasFeature(claims: SchoolSessionClaims | null, feature: string, o: { sensitive?: boolean } = {}): Promise<boolean> {
+  if (!claims) return false;
+  if (claims.via !== 'votel-direct') return true;
+  const { directSessionCheck } = await import('./votel-sso/direct-runtime');
+  const r = await directSessionCheck(claims, { force: !!o.sensitive, sensitive: !!o.sensitive });
+  return r.ok && r.caps.includes(feature);
 }

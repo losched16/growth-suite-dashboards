@@ -7,6 +7,8 @@
 // Off unless VOTEL_FORMS_ADMIN_ENABLED=true and not production.
 
 import { notFound } from 'next/navigation';
+import { cookies } from 'next/headers';
+import { SCHOOL_SESSION_COOKIE, verifySchoolSession, sessionHasFeature } from '@/lib/auth/school';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
 import { AutoSubmitForm } from '@/lib/widgets/components/_shared/AutoSubmitForm';
 import { PreserveEmbedParams, clearHref } from '@/lib/widgets/components/_shared/PreserveEmbedParams';
@@ -35,6 +37,11 @@ export default async function VotelFormsPage({ params, searchParams }: { params:
   const sp = await searchParams;
   const school = await loadSchoolByLocationId(locationId);
   if (!school) notFound();
+  {
+    // Direct-Votel sessions need the explicit feature capability for THIS school (other session types are unchanged).
+    const ss = await verifySchoolSession((await cookies()).get(SCHOOL_SESSION_COOKIE)?.value);
+    if (ss?.via === 'votel-direct' && (ss.school_id !== school.id || !(await sessionHasFeature(ss, 'school.forms.view')))) notFound();
+  }
   const current = { chrome: one(sp.chrome) || undefined, embed_token: one(sp.embed_token) || undefined } as Record<string, string | undefined>;
   const statusFilter = one(sp.status);
 
