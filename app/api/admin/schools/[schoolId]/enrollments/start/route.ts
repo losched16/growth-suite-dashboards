@@ -222,8 +222,44 @@ export async function POST(request: NextRequest, { params }: { params: Params })
       continue; // one bad family must not kill a bulk push
     }
 
-    if (!sendEmail) continue;
     const inviteUrl = `${portalBase}/forms-v2/${def.slug}?invite=${encodeURIComponent(token)}`;
+
+    // In-portal notification (bell + inbox) for this family, whether or not an email goes out:
+    // the family sees "a form needs to be completed" the next time they open the portal.
+    // One notification per family so each carries its own link. Never blocks the push.
+    try {
+      const { rows: pRows } = await query<{ id: string }>(
+        `SELECT id FROM parents WHERE family_id = $1 AND school_id = $2 AND status = 'active'`,
+        [fid, schoolId],
+      );
+      if (pRows.length > 0) {
+        const { rows: nRows } = await query<{ id: string }>(
+          `INSERT INTO portal_notifications
+             (school_id, title, body, link_url, link_label, pinned, audience, audience_label, recipient_count, created_by_email)
+           VALUES ($1, $2, $3, $4, 'Open the form', false, $5::jsonb, 'Form sent by the school', $6, $7)
+           RETURNING id`,
+          [
+            schoolId,
+            `Form to complete: ${def.display_name}`,
+            `The school has sent you "${def.display_name}". Please open it and complete it when you have a moment.`,
+            inviteUrl,
+            JSON.stringify({ match: 'any', conditions: [{ field: 'family', values: [fid] }] }),
+            pRows.length,
+            operatorEmail,
+          ],
+        );
+        await query(
+          `INSERT INTO portal_notification_recipients (notification_id, school_id, parent_id, family_id)
+           SELECT $1, $2, pid, $4 FROM unnest($3::uuid[]) AS t(pid)
+           ON CONFLICT (notification_id, parent_id) DO NOTHING`,
+          [nRows[0].id, schoolId, pRows.map((p) => p.id), fid],
+        );
+      }
+    } catch (e) {
+      console.error('[enrollments/start] in-portal notification failed:', e instanceof Error ? e.message : String(e));
+    }
+
+    if (!sendEmail) continue;
     try {
       const { rows: parents } = await query<{ email: string; first_name: string | null }>(
         `SELECT email, first_name FROM parents
