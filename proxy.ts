@@ -40,11 +40,14 @@ import {
 import { checkEmbedToken } from '@/lib/auth/embed';
 import { loadSchoolByLocationId } from '@/lib/dashboards/loader';
 import { strictStaffAuth } from '@/lib/auth/strict';
+import { formsOnlyEnabled, formsOnlyAllowed } from '@/lib/security/forms-only';
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   // Isolated SSO-diagnostic deployment: no school/admin surface at all.
   if (process.env.DIAGNOSTIC_ONLY === 'true' && !path.startsWith('/auth/votel/direct-test')) return new NextResponse(null, { status: 404 });
+  // Isolated Parent Portal Forms deployment: second, independent allow-list (the first is the next.config rewrite).
+  if (formsOnlyEnabled() && !formsOnlyAllowed(path)) return new NextResponse(null, { status: 404 });
 
   if (path.startsWith('/school/')) {
     return guardSchool(request);
@@ -192,7 +195,7 @@ async function guardSchool(request: NextRequest) {
         const url = request.nextUrl.clone();
         // Direct Votel sidebar SSO (staging only): embedded requests without a session go to the SSO launcher, which asks the
         // Growth Suite parent for its signed token. Everything else keeps the standalone staff login.
-        if (process.env.VOTEL_DIRECT_SSO_ENABLED === 'true' && process.env.GS_ENVIRONMENT === 'staging' && request.nextUrl.searchParams.get('chrome') === 'embed') {
+        if (process.env.VOTEL_DIRECT_SSO_ENABLED === 'true' && process.env.GS_ENVIRONMENT === 'staging' && (request.nextUrl.searchParams.get('chrome') === 'embed' || formsOnlyEnabled())) {
           const next = request.nextUrl.pathname + request.nextUrl.search;
           url.pathname = '/auth/votel/launch';
           url.search = `?next=${encodeURIComponent(next)}`;

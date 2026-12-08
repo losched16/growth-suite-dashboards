@@ -5,14 +5,14 @@ import type { SessionRecord, SessionStore } from './direct-session';
 
 export async function loadRegistry(): Promise<Integration[]> {
   const { rows } = await query<Record<string, unknown>>(
-    `SELECT i.id, i.votel_tenant_id, i.school_id, i.menu_item_id, i.issuer, i.audience, i.api_credential_ref, i.allowed_roles, i.allowed_features, i.status, i.environment,
+    `SELECT i.id, i.votel_tenant_id, i.school_id, i.menu_item_id, i.issuer, i.audience, i.api_credential_ref, i.allowed_roles, i.allowed_features, i.allowed_user_ids, i.status, i.environment,
             COALESCE(json_agg(json_build_object('version', s.version, 'ref', s.secret_ref, 'state', s.state,
               'nb', extract(epoch from s.not_before)::bigint, 'na', extract(epoch from s.not_after)::bigint) ORDER BY s.version) FILTER (WHERE s.id IS NOT NULL), '[]') AS secrets
        FROM votel_integration i LEFT JOIN votel_integration_secret s ON s.integration_id = i.id
       WHERE i.status = 'active' GROUP BY i.id`);
   return rows.map((r) => ({
     id: String(r.id), tenantId: String(r.votel_tenant_id), schoolId: String(r.school_id), itemId: String(r.menu_item_id), issuer: String(r.issuer), audience: String(r.audience),
-    apiCredentialRef: (r.api_credential_ref as string | null) ?? null, allowedRoles: r.allowed_roles as string[], allowedFeatures: r.allowed_features as string[],
+    apiCredentialRef: (r.api_credential_ref as string | null) ?? null, allowedRoles: r.allowed_roles as string[], allowedFeatures: r.allowed_features as string[], allowedUserIds: (r.allowed_user_ids as string[] | null) ?? [],
     status: r.status as 'active' | 'disabled', environment: r.environment as 'staging' | 'production',
     secrets: (r.secrets as Array<{ version: number; ref: string; state: SecretVersion['state']; nb: number | null; na: number | null }>).map((s) => ({ version: s.version, secretRef: s.ref, state: s.state, notBefore: s.nb ?? undefined, notAfter: s.na ?? undefined })),
   }));

@@ -192,3 +192,9 @@ test('session: repeated launches and many tabs — sessions are capped, tabs sha
   assert.equal((await validateSession({ store: s, cookieValue: 'forged', nowS: NOW, recheck: okRecheck })).ok, false);
   assert.equal((await validateSession({ store: s, cookieValue: null, nowS: NOW, recheck: okRecheck })).ok, false);
 });
+
+test('integration user allow-list: only listed Votel user ids pass; empty list means no restriction', async () => {
+  assert.ok((await authz({ integration: mk({ allowedUserIds: ['u-1'] }) })).allow);
+  assert.deepEqual(await authz({ integration: mk({ allowedUserIds: ['someone-else'] }) }), { allow: false, reason: 'user_not_allowlisted' });
+  assert.ok((await authz({ integration: mk({ allowedUserIds: [] }) })).allow);
+});

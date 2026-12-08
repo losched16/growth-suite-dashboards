@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { parseFrameAncestors, NO_FRAMING } from "./lib/security/frame-ancestors";
+import { formsOnlyEnabled, formsOnlyAllowPattern } from "./lib/security/forms-only";
 
 // Embedding policy (CSP frame-ancestors).
 //
@@ -28,6 +29,13 @@ const ALLOW = 'auth/votel/direct-test|api/auth/votel/direct-verify|_next/|favico
 
 const nextConfig: NextConfig = {
   async rewrites() {
+    // Isolated Parent Portal Forms deployment: allow-list only (see lib/security/forms-only.ts); everything else is a 404.
+    if (formsOnlyEnabled()) {
+      return { beforeFiles: [
+        { source: '/', destination: '/__forms_only_404' },
+        { source: `/:path((?!${formsOnlyAllowPattern()}).*)`, destination: '/__forms_only_404' },
+      ], afterFiles: [], fallback: [] };
+    }
     if (!diagnosticOnly) return [];
     return { beforeFiles: [
       { source: '/', destination: '/__diagnostic_only_404' },

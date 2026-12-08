@@ -9,7 +9,7 @@ import type { MenuSsoConfig } from './menu-sso.ts';
 export interface SecretVersion { version: number; secretRef: string; state: 'next' | 'active' | 'retiring' | 'revoked'; notBefore?: number; notAfter?: number }
 export interface Integration {
   id: string; tenantId: string; schoolId: string; itemId: string; issuer: string; audience: string;
-  apiCredentialRef: string | null; allowedRoles: string[]; allowedFeatures: string[];
+  apiCredentialRef: string | null; allowedRoles: string[]; allowedFeatures: string[]; allowedUserIds?: string[]; /* non-empty => ONLY these Votel user ids may use this integration */
   status: 'active' | 'disabled'; environment: 'staging' | 'production'; secrets: SecretVersion[];
 }
 export type SecretResolver = (ref: string) => string | null;
@@ -138,6 +138,7 @@ export async function authorizeStaff(a: {
   if (a.nowS - s.checkedAtS > LIMITS_AUTHZ.maxStaleS) return { allow: false, reason: 'snapshot_stale' };
   if (s.role !== c.user_role) return { allow: false, reason: 'role_mismatch' };
   if (!i.allowedRoles.includes(s.role)) return { allow: false, reason: 'role_not_allowed' };
+  if (i.allowedUserIds && i.allowedUserIds.length > 0 && !i.allowedUserIds.includes(c.user_id)) return { allow: false, reason: 'user_not_allowlisted' };
   const local = await a.store.localGrants(c.tenant_id, c.user_id, map.schoolId);
   const caps: string[] = [];
   for (const rule of FEATURE_RULES) {
