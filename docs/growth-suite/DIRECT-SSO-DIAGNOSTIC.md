@@ -90,3 +90,7 @@ Reuse the already-built pieces (replay store, rate limits, handoff-code/redeem, 
 6. **Verbose mode** (`VOTEL_MENU_SSO_VERBOSE=true`, temporary) adds the secret's *shape only* (length, whitespace, charset, prefix) and unverified token shape (alg, kid present, claim names, exp−iat). Remove the variable when finished.
 
 **Needed from Votel**: exact secret format/encoding (raw text vs base64/hex, any prefix), confirmation the secret belongs to this menu item and was not rotated, the token length + first 12 hex of SHA-256 as Votel sends it, the `aud` value, `item_id`/`tenant_id` semantics, and the role value list.
+
+## Phase 1 final status (2026-12-08)
+Live result on `dpl_4RKouXJD…` (commit `bcf3b3a`): `200`, `verified_signature:true` (secret encoding **utf8**, HS256, no `kid`), issuer / audience / item_binding / expiry / issued_at / impersonation / role all `pass`, `lifetime_s 300`, fresh `jti`, `transport.intact:true`, `sub==user_id`, `user_role: owner`, `verified_for_access:true`, **`access_granted:false`**.
+Contract: `aud` = exact origin of the embedded Web Address; `iss` = `https://app.votel.ai`; `item_binding_source` is still `provisional_fingerprint` until `VOTEL_MENU_SSO_ITEM_ID` (full UUID from the Votel menu configuration) is set. Fingerprint pins are refused outside `GS_ENVIRONMENT=staging` and registry rows require an exact item id.

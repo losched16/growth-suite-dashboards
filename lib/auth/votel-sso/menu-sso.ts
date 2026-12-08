@@ -42,6 +42,8 @@ export function loadMenuSsoConfig(env: Env = process.env): MenuCfgResult {
   const life = Number(env.VOTEL_MENU_SSO_MAX_LIFETIME_S ?? 900);
   if (!Number.isFinite(life) || life < 30 || life > 3600) return { ok: false, reason: 'bad_lifetime' };
   const opt = (v: string | undefined) => (v && v.trim() ? v.trim() : null);
+  // Provisional item-id fingerprint pins are a staging-diagnostic aid ONLY; never accepted in production authentication.
+  if (opt(env.VOTEL_MENU_SSO_ITEM_ID_FP) && !opt(env.VOTEL_MENU_SSO_ITEM_ID) && env.GS_ENVIRONMENT !== 'staging') return { ok: false, reason: 'provisional_item_pin_not_allowed' };
   return { ok: true, config: {
     secret, encoding: enc, parentOrigin: parent.origin, issuer: opt(env.VOTEL_MENU_SSO_ISSUER) ?? parent.origin,
     audience: opt(env.VOTEL_MENU_SSO_AUDIENCE), itemId: opt(env.VOTEL_MENU_SSO_ITEM_ID), itemIdFp: opt(env.VOTEL_MENU_SSO_ITEM_ID_FP)?.toLowerCase() ?? null,
