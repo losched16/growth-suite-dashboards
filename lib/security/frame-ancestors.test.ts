@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFrameAncestors, NO_FRAMING } from './frame-ancestors.ts';
+import { parseFrameAncestors, buildFrameAncestors, NO_FRAMING } from './frame-ancestors.ts';
 
 test('default is self only — no https: wildcard', () => {
   assert.equal(parseFrameAncestors(undefined, undefined).directive, "frame-ancestors 'self';");
@@ -21,4 +21,12 @@ test('dangerous / malformed entries are dropped, never passed through', () => {
 test('ports are allowed for exact hosts; operator surfaces use none', () => {
   assert.equal(parseFrameAncestors('https://host.example.com:8443').accepted[0], 'https://host.example.com:8443');
   assert.equal(NO_FRAMING, "frame-ancestors 'none';");
+});
+
+test('omitSelf drops only the self token and never widens the policy', () => {
+  assert.equal(buildFrameAncestors(true, 'https://app.votel.ai').directive, 'frame-ancestors https://app.votel.ai;');
+  assert.equal(buildFrameAncestors(false, 'https://app.votel.ai').directive, "frame-ancestors 'self' https://app.votel.ai;");
+  // no valid origin (unset or only bad tokens) -> 'none', not empty / unrestricted
+  assert.equal(buildFrameAncestors(true, undefined).directive, NO_FRAMING);
+  assert.equal(buildFrameAncestors(true, '* https: http://x.example.com').directive, NO_FRAMING);
 });

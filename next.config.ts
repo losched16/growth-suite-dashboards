@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { parseFrameAncestors, NO_FRAMING } from "./lib/security/frame-ancestors";
+import { buildFrameAncestors, NO_FRAMING } from "./lib/security/frame-ancestors";
 import { formsOnlyEnabled, formsOnlyAllowPattern } from "./lib/security/forms-only";
 
 // Embedding policy (CSP frame-ancestors).
@@ -13,7 +13,9 @@ import { formsOnlyEnabled, formsOnlyAllowPattern } from "./lib/security/forms-on
 // Surfaces that are never embeddable: operator tools (/admin), operator login (/login).
 // Embeddable (allow-list only): /school/* and the staff sign-in surface (/staff, /api/auth/staff/*), because
 // a signed-out embedded view must be able to show the sign-in prompt.
-const embedDirective = parseFrameAncestors(process.env.GROWTH_SUITE_FRAME_ANCESTORS, process.env.FRAME_ANCESTORS_OVERRIDE);
+// FRAME_ANCESTORS_OMIT_SELF=true (opt-in, set only on the isolated forms deployment) emits `frame-ancestors <origins>;`
+// without `'self'` because Votel's embed checker mis-handles that token. It only narrows; empty list => 'none'.
+const embedDirective = buildFrameAncestors(process.env.FRAME_ANCESTORS_OMIT_SELF === 'true', process.env.GROWTH_SUITE_FRAME_ANCESTORS, process.env.FRAME_ANCESTORS_OVERRIDE);
 if (embedDirective.rejected.length) {
   // eslint-disable-next-line no-console
   console.warn('[security] ignored invalid frame-ancestors entries:', embedDirective.rejected.join(' '));

@@ -21,3 +21,14 @@ export function parseFrameAncestors(...raw: Array<string | undefined>): { direct
 
 /** Surfaces that must never be framed by anyone else (operator tools, operator login). */
 export const NO_FRAMING = "frame-ancestors 'none';";
+
+/**
+ * Directive actually emitted. `omitSelf` (opt-in, FRAME_ANCESTORS_OMIT_SELF=true) drops the `'self'` token so the
+ * policy lists only the explicit allowed origins. It can only NARROW the policy: with no valid allowed origin it
+ * falls back to `'none'` — never to an unrestricted or empty directive.
+ */
+export function buildFrameAncestors(omitSelf: boolean, ...raw: Array<string | undefined>): { directive: string; accepted: string[]; rejected: string[] } {
+  const r = parseFrameAncestors(...raw);
+  if (!omitSelf) return r;
+  return { ...r, directive: r.accepted.length ? `frame-ancestors ${r.accepted.join(' ')};` : NO_FRAMING };
+}
