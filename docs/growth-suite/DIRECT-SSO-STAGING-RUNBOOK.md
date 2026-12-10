@@ -28,3 +28,14 @@ Unit/security suite: 79 passing; `lib/votel`: 19 passing.
 2. Add the secret to the staging project as a sensitive env var named `VOTEL_SSO_SECRET_<NAME>` (I can do this if you share it through the environment, never in chat) and ask me to add a `votel_integration` row (tenant `30e29ef3…`, school Maple, that UUID/audience, `api_credential_ref=VOTEL_API_KEY`) and a `votel_integration_secret` row pointing at that variable.
 3. Add the user's Votel staff id to `votel_local_feature_grant` for `school.forms.view` (owner needs this; an `admin`/custom role gets it from its Votel permissions) and set the integration's `allowed_roles` accordingly.
 4. Launch from the sidebar. Expected: the Parent Portal Forms page in the embedded layout. Staff removed/deactivated in Votel lose access within 5 minutes (or immediately for sensitive actions).
+
+## gs-forms-staging (isolated Votel-iframe host)
+
+- Vercel project `gs-forms-staging` (protection off on this project only). Deployed as a **preview** of branch
+  `claude/zen-archimedes-uy1uw4` because the staging guard refuses `VERCEL_ENV=production`.
+- Stable menu URL: `https://gs-forms-staging-git-claude-zen-1fd0ff-clints-projects-2a091ff7.vercel.app/auth/votel/launch?next=/school/LOC-MAPLE/votel-forms%3Fchrome%3Dembed`
+- Expected JWT `aud` = the origin above (scheme+host, no path).
+- DB role `gs_forms_app` (migration 124, least privilege, password set out-of-band). Writes to Votel contacts disabled (`VOTEL_WRITES_ENABLED=false`).
+- FORMS_ONLY mode: everything except launcher, session API, forms page for LOC-MAPLE and `/_next` returns 404.
+- Integration rows are NOT created until the menu item UUID and `VOTEL_SSO_SECRET_MAPLE_FORMS` exist.
+- Hosted unauthenticated probes (no session / forged cookie / forged or alg=none bearer / wrong origin / unrelated routes) all rejected.
