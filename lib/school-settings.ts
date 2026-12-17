@@ -36,6 +36,10 @@ export interface SchoolSettings {
   // (cancelled, no-show, declined, wait list…) go in pre_enroll_exclude_stages.
   pre_enroll_prospects: boolean;
   pre_enroll_exclude_stages: string[];
+  // Copy the application survey's generic "Requested Start Date" onto Student 1's Initial Start
+  // Date for Pre-Enrolled / Pending children whose date is still blank
+  // (see lib/sync/application-start-date.ts). Default off.
+  copy_requested_start_date: boolean;
   // When non-empty: only contacts carrying one of these tags become roster
   // families ("withdrawn" keeps the family but marks students withdrawn).
   roster_tag_filter: string[];
@@ -150,6 +154,7 @@ export const SCHOOL_SETTINGS_DEFAULTS: SchoolSettings = {
   promote_parent2_enrolled_only: false,
   pre_enroll_prospects: false,
   pre_enroll_exclude_stages: [],
+  copy_requested_start_date: false,
   roster_tag_filter: [],
   per_student_enrollment_status: false,
   ghl_hidden_menu: [],
@@ -176,6 +181,7 @@ export function normalizeSchoolSettings(raw: unknown): SchoolSettings {
     auto_student_ids: r.auto_student_ids === true,
     promote_parent2: r.promote_parent2 === true,
     pre_enroll_prospects: r.pre_enroll_prospects === true,
+    copy_requested_start_date: r.copy_requested_start_date === true,
     pre_enroll_exclude_stages: Array.isArray(r.pre_enroll_exclude_stages)
       ? r.pre_enroll_exclude_stages.map((t) => String(t ?? '').trim()).filter(Boolean)
       : [],

@@ -22,6 +22,7 @@ import { importGhlDocuments } from '@/lib/sync/import-ghl-documents';
 import { backfillProgramFromGrade } from '@/lib/sync/program-from-grade';
 import { syncOpportunityStudentFields } from '@/lib/sync/opportunity-student-fields';
 import { preEnrollProspects } from '@/lib/sync/pre-enroll-prospects';
+import { copyRequestedStartDate } from '@/lib/sync/application-start-date';
 import { runGhlSync, SyncSkippedError, type SyncResult } from '@/lib/sync/run-ghl-sync';
 import { backfillStudentIds } from '@/lib/sync/student-id-backfill';
 import { syncGhlAttributes } from '@/lib/sync/ghl-attributes';
@@ -190,6 +191,18 @@ async function runForAll(): Promise<NextResponse> {
         preEnrollSummary = ` Pre-enroll FAILED: ${peErr instanceof Error ? peErr.message : String(peErr)}`;
       }
 
+      // Application's requested start date → Student 1's Initial Start Date
+      // (settings.copy_requested_start_date): blanks only, Pre-Enrolled / Pending children.
+      let startDateSummary = '';
+      try {
+        const sd = await copyRequestedStartDate(s.id);
+        if (sd.ran && (sd.set > 0 || sd.errors > 0)) {
+          startDateSummary = ` Start dates: ${sd.set} filled${sd.errors ? `, ${sd.errors} errors` : ''}.`;
+        }
+      } catch (sdErr) {
+        startDateSummary = ` Start-date copy FAILED: ${sdErr instanceof Error ? sdErr.message : String(sdErr)}`;
+      }
+
       // Enrollment trigger — for live, import-managed (attributes_only)
       // schools, create a loginable family for any contact whose opportunity
       // reached an "Enrolled" stage but isn't in the family graph yet.
@@ -242,7 +255,7 @@ async function runForAll(): Promise<NextResponse> {
       const dur = Date.now() - t0;
       const summary = (result
         ? `Synced ${result.families_created} families, ${result.students_created} students, ${result.enrollments_created} enrollments, ${result.classrooms_created} classrooms.`
-        : `Family-graph sync skipped (sync_mode=${s.sync_mode}).`) + attrSummary + p2TagSummary + docSummary + pgSummary + oppFieldSummary + preEnrollSummary + enrollSummary + depositSummary + sidSummary;
+        : `Family-graph sync skipped (sync_mode=${s.sync_mode}).`) + attrSummary + p2TagSummary + docSummary + pgSummary + oppFieldSummary + preEnrollSummary + startDateSummary + enrollSummary + depositSummary + sidSummary;
       results.push({
         school_id: s.id,
         name: s.name,
